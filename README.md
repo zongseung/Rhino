@@ -70,6 +70,10 @@ CUDA_VISIBLE_DEVICES=0 ./target/replay 22798
 
 See the [pipeline guide](docs/pipeline.md) for worker roles, cache settings and measurement limits.
 
+## Live memory monitor
+
+[Install the TypeScript dashboard with curl](monitor/README.md). From Mac A, compare both GPUs and the three Macs, inspect each layer range and follow prefill progress. The read-only Python collector supports SSH probes and lab sample files. It binds to loopback and runs independently of the inference server.
+
 ## Optional local gateway
 
 The [gateway guide](gateway/README.md) shows how to issue, expire and revoke access to the loopback API. NGINX streams chat responses. Redis stores only short-lived session digests and expiry metadata. KV and Expert data stay with the inference workers. Sessions control API access only. Shared engine state still requires a trusted environment.
