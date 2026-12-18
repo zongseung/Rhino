@@ -1,0 +1,63 @@
+worker_processes 1;
+daemon off;
+error_log stderr error;
+pid nginx.pid;
+
+events { worker_connections 256; }
+http {
+    access_log off;
+    client_body_temp_path body;
+    proxy_temp_path proxy;
+    fastcgi_temp_path fastcgi;
+    scgi_temp_path scgi;
+    uwsgi_temp_path uwsgi;
+    client_max_body_size 16m;
+    limit_req_zone $binary_remote_addr zone=issuance:1m rate=2r/s;
+    limit_req_status 429;
+    map "$request_method:$uri" $allowed {
+        default 0;
+        "GET:/v1/models" 1;
+        "POST:/v1/chat/completions" 1;
+    }
+    upstream sessions { server 127.0.0.1:@AUTH@; }
+    upstream inference { server 127.0.0.1:@ENGINE@; }
+
+    server {
+        listen 127.0.0.1:@PORT@;
+        add_header Cache-Control "no-store" always;
+        proxy_connect_timeout 2s;
+        proxy_next_upstream off;
+        proxy_cache off;
+
+        location = /session {
+            limit_req zone=issuance burst=10 nodelay;
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_pass http://sessions/session;
+        }
+
+        location = /_check {
+            internal;
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_pass http://sessions/check;
+        }
+
+        location ~ ^/v1/(models|chat/completions)$ {
+            if ($allowed = 0) { return 405; }
+            if ($args != "") { return 400; }
+            auth_request /_check;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_pass_request_headers off;
+            proxy_set_header Content-Type $content_type;
+            proxy_set_header Accept $http_accept;
+            proxy_ignore_headers X-Accel-Redirect X-Accel-Buffering;
+            proxy_buffering off;
+            proxy_read_timeout 24h;
+            proxy_pass http://inference$uri;
+        }
+
+        location / { return 404; }
+    }
+}

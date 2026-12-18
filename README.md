@@ -70,6 +70,10 @@ CUDA_VISIBLE_DEVICES=0 ./target/replay 22798
 
 See the [pipeline guide](docs/pipeline.md) for worker roles, cache settings and measurement limits.
 
+## Optional local gateway
+
+The [gateway guide](gateway/README.md) shows how to issue, expire and revoke access to the loopback API. NGINX streams chat responses. Redis stores only short-lived session digests and expiry metadata. KV and Expert data stay with the inference workers. Sessions control API access only. Shared engine state still requires a trusted environment.
+
 ## What we measured
 
 One five-device coding trial sent a Python binary search request A, a different Rust request B, then A again. A had 42 input and 24 output tokens. The two builds returned matching text and token counts for all three requests.
