@@ -1,0 +1,94 @@
+--- a/ds4.c
++++ b/ds4.c
+@@ -72058,6 +72058,15 @@
+                     "ds4: SSD streaming prefill headroom byte accounting failed\n");
+             return false;
+         }
++        /* On the DS4 Flash Q4 selected-expert path a chunk routes at most
++         * chunk * top_k experts per layer. Keep both staging generations.
++         * Opt in only for the measured small-chunk distributed profile. */
++        if (getenv("DS4_Q4_CHUNK_RESERVE") && DS4_MODEL_FAMILY == DS4_MODEL_FAMILY_DEEPSEEK4 &&
++            e->distributed.role != DS4_DISTRIBUTED_NONE && per_expert_bytes == 4718592u * 3u &&
++            e->prefill_chunk && e->prefill_chunk <= 16 && DS4_N_EXPERT_USED == 6) {
++            const uint64_t bound = 2ull * e->prefill_chunk * DS4_N_EXPERT_USED * per_expert_bytes;
++            if (bound < prefill_headroom_bytes) prefill_headroom_bytes = bound;
++        }
+         if (prefill_headroom_bytes >= total_cache_bytes) {
+             const uint64_t fitted_headroom =
+                 total_cache_bytes > per_expert_bytes ?
+@@ -78712,6 +78721,28 @@
+     ds4_session_dspark_capture_note_checkpoint(s);
+ }
+ 
++#if defined(__APPLE__) && !defined(DS4_NO_GPU)
++typedef struct {
++    ds4_session *session;
++    const int *tokens;
++    uint32_t first, last;
++    const float *input;
++    float *output, *logits;
++    char *err;
++    size_t errlen;
++} ds4_row_context;
++
++extern int ds4_rust_metal_rows(void *, int (*)(void *, uint32_t, uint32_t, uint64_t, bool),
++                               uint32_t, uint32_t, uint64_t, bool);
++
++static int ds4_eval_metal_row(void *opaque, uint32_t i, uint32_t pos, uint64_t offset, bool logits) {
++    ds4_row_context *c = opaque;
++    return ds4_session_eval_layer_slice(c->session, c->tokens + i, 1, pos,
++        c->first, c->last, c->input + offset, c->output ? c->output + offset : NULL,
++        logits, c->logits, c->err, c->errlen);
++}
++#endif
++
+ int ds4_session_eval_layer_slice(ds4_session *s,
+                                  const int *tokens,
+                                  uint32_t n_tokens,
+@@ -78998,7 +79029,45 @@
+ 
+     const uint64_t hc_dim = (uint64_t)DS4_N_HC * DS4_N_EMBD;
+     const uint64_t hc_bytes = (uint64_t)n_tokens * hc_dim * sizeof(float);
+-    if (n_tokens == 1 && pos0 > 0) {
++    bool selected_rows = false;
++#ifdef __APPLE__
++    // Flash Q4 downstream slices can reuse the single-token selected-expert
++    // path. Keep a single network batch and commit each KV position once.
++    const char *rows_mode = getenv("DS4_Q4_METAL_ROWS");
++    if (input_hc && layer_start && g->ssd_streaming && !g->quality &&
++        DS4_MODEL_FAMILY == DS4_MODEL_FAMILY_DEEPSEEK4 &&
++        rows_mode && !strcmp(rows_mode, "1")) {
++        selected_rows = true;
++        for (uint32_t il = layer_start; il <= layer_end; ++il) {
++            const ds4_layer_weights *w = &e->weights.layer[il];
++            if (!w->ffn_gate_exps || !w->ffn_up_exps || !w->ffn_down_exps ||
++                w->ffn_gate_exps->type != DS4_TENSOR_Q4_K ||
++                w->ffn_up_exps->type != DS4_TENSOR_Q4_K ||
++                w->ffn_down_exps->type != DS4_TENSOR_Q4_K) {
++                selected_rows = false;
++                break;
++            }
++        }
++    }
++    if (selected_rows && n_tokens > 1) {
++        if (pos0 == 0) {
++            fprintf(stderr, "ds4: Q4 Metal selected rows enabled\n");
++            fprintf(stderr, "ds4: Rust Metal rows active\n");
++        }
++        ds4_row_context ctx = {
++            s, tokens, layer_start, layer_end, input_hc, output_hc, logits, err, errlen
++        };
++        const int rc = ds4_rust_metal_rows(&ctx, ds4_eval_metal_row, n_tokens,
++                                           pos0, hc_dim, output_logits);
++        if (rc) {
++            if (rc < 0 && errlen) snprintf(err, errlen, "invalid Metal row batch");
++            s->checkpoint_valid = false;
++            return 1;
++        }
++        return 0;
++    }
++#endif
++    if (n_tokens == 1 && (pos0 > 0 || selected_rows)) {
+         if (g->raw_cap == 0) {
+             if (errlen) snprintf(err, errlen, "%s layer-slice decode has no raw KV cache",
+                                  ds4_backend_name(e->backend));

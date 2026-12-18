@@ -1,0 +1,6 @@
+[workspace]
+members = ["io", "metal"]
+resolver = "2"
+
+[profile.release]
+panic = "abort"
