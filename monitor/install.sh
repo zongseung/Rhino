@@ -1,13 +1,13 @@
 #!/bin/sh
-# User-local installation of the read-only Rihno monitor.
+# User-local installation of the read-only Rhino monitor.
 set -eu
-revision=bb520e818f1b3ba6d585af390eaf5c14cd44d7b6
+revision=f9598958c1450c080a4158aa9e92e5e6d476f79a
 prefix=${PREFIX:-"$HOME/.local"}
 command -v python3 >/dev/null || { echo "Python 3.9+ required" >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 90 \
-  "https://codeload.github.com/zongseung/Rihno/tar.gz/$revision" -o "$work/source.tgz"
+  "https://codeload.github.com/zongseung/Rhino/tar.gz/$revision" -o "$work/source.tgz"
 python3 - "$work/source.tgz" "$prefix" "$revision" <<'INSTALL'
 import hashlib
 import os
@@ -21,15 +21,15 @@ if sys.version_info < (3, 9):
     raise SystemExit("Python 3.9+ required")
 archive, prefix, revision = sys.argv[1:]
 base = Path(prefix).resolve()
-target = base / "share" / "rihno-monitor" / revision
-link = base / "bin" / "rihno-monitor"
-marker = "# Managed by Rihno monitor"
+target = base / "share" / "rhino-monitor" / revision
+link = base / "bin" / "rhino-monitor"
+marker = "# Managed by Rhino monitor"
 if link.is_symlink() or (link.exists() and not link.read_bytes().startswith(("#!/bin/sh\n"+marker+"\n").encode())):
     raise SystemExit(f"Refusing to replace unrelated command {link}")
 files = {
-    "serve.py": "fd2bd61ca089e9652c60631a11820371545304e750e2941e1a07625e4dbe9958",
+    "serve.py": "ae6b85202e93faccc38344d5f171fcdf36994d7ba6c8cb0dafa0dc72049a0b89",
     "web/app.js": "e82dcf26dc4304b5216d151cbf6dba5c93d76ad5f6232833fc1dbdde3759f5a1",
-    "web/index.html": "9632fea549013656600975c2ac06f462a397709e35fabddf91b164a9f84e6da6",
+    "web/index.html": "8387fc5de16b2f18b10bf72e84e10b1fefa16969a53453650194fc184a40b9dc",
     "web/font.css": "ade148bbea3d00d8c15bdd8b944208b93e415c7b360ea2ec4e32ced67510ce83",
     "web/OFL.txt": "c27a3c53c3beed7f5c26853afa15991478ff7145d3754a36b0382f84e10c0d03",
     "web/style.css": "acceb1cfc655fba2385ed0291c136f32c977963d27e181f1ceda871afb0c1b05",
@@ -38,7 +38,7 @@ files = {
 payload = {}
 with tarfile.open(archive, "r:gz") as src:
     for name, digest in files.items():
-        entry = src.getmember(f"Rihno-{revision}/monitor/{name}")
+        entry = src.getmember(f"Rhino-{revision}/monitor/{name}")
         if not entry.isfile() or entry.size > 1024*1024:
             raise SystemExit(f"Invalid file {name}")
         data = src.extractfile(entry).read()
