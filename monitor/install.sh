@@ -1,7 +1,7 @@
 #!/bin/sh
 # User-local installation of the read-only Rihno monitor.
 set -eu
-revision=b4462bf7aaec48254dd7e744fee6a392510db3b6
+revision=bb520e818f1b3ba6d585af390eaf5c14cd44d7b6
 prefix=${PREFIX:-"$HOME/.local"}
 command -v python3 >/dev/null || { echo "Python 3.9+ required" >&2; exit 1; }
 work=$(mktemp -d)
@@ -27,8 +27,8 @@ marker = "# Managed by Rihno monitor"
 if link.is_symlink() or (link.exists() and not link.read_bytes().startswith(("#!/bin/sh\n"+marker+"\n").encode())):
     raise SystemExit(f"Refusing to replace unrelated command {link}")
 files = {
-    "serve.py": "1b582d532e9358726ca4c97a2a9f5e0fece04df15fc7d4d62c9725d5203c70ea",
-    "web/app.js": "e631badde5549cf070b4ce665ec51a76bea4b7971a3acb61aedbb43138d7400e",
+    "serve.py": "fd2bd61ca089e9652c60631a11820371545304e750e2941e1a07625e4dbe9958",
+    "web/app.js": "e82dcf26dc4304b5216d151cbf6dba5c93d76ad5f6232833fc1dbdde3759f5a1",
     "web/index.html": "9632fea549013656600975c2ac06f462a397709e35fabddf91b164a9f84e6da6",
     "web/font.css": "ade148bbea3d00d8c15bdd8b944208b93e415c7b360ea2ec4e32ced67510ce83",
     "web/OFL.txt": "c27a3c53c3beed7f5c26853afa15991478ff7145d3754a36b0382f84e10c0d03",
