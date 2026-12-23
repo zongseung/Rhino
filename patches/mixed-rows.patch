@@ -1,0 +1,37 @@
+--- a/ds4_distributed.c
++++ b/ds4_distributed.c
+@@ -4683,11 +4683,21 @@
+     return true;
+ }
+ 
++/* Flash Q4 KV payload readers discard saved_prefill_cap. It describes
++ * temporary compute buffers, not the persisted tensors. Accept only the
++ * small tested stage sizes and keep every durable layout check below. */
++static bool rihno_stage_sizes(uint32_t a, uint32_t b, bool flash_q4) {
++    if (a == b) return true;
++    const char *opt = getenv("RIHNO_MIXED_ROWS");
++    return flash_q4 && opt && !strcmp(opt, "1") &&
++           (a == 2 || a == 4 || a == 8) && (b == 2 || b == 4 || b == 8);
++}
++
+ static bool dist_kv_layout_matches(
+         const ds4_dist_kv_layout *a,
+-        const ds4_dist_kv_layout *b) {
++        const ds4_dist_kv_layout *b, bool flash_q4) {
+     return a->ctx == b->ctx &&
+-           a->prefill_cap == b->prefill_cap &&
++           rihno_stage_sizes(a->prefill_cap, b->prefill_cap, flash_q4) &&
+            a->raw_cap == b->raw_cap &&
+            a->raw_window == b->raw_window &&
+            a->comp_cap == b->comp_cap &&
+@@ -4763,7 +4773,9 @@
+         return 1;
+     }
+     if (layout_set && *layout_set) {
+-        if (!dist_kv_layout_matches(layout, &got)) {
++        const bool flash_q4 = ds4_engine_model_id(engine) == 0 &&
++                              ds4_engine_routed_quant_bits(engine) == 4;
++        if (!dist_kv_layout_matches(layout, &got, flash_q4)) {
+             if (errlen) snprintf(err, errlen, "distributed KV shards use different layouts");
+             return 1;
+         }

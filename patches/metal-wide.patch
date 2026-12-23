@@ -1,0 +1,46 @@
+--- a/ds4.c
++++ b/ds4.c
+@@ -78955,15 +78955,9 @@
+         ds4_session_slice_commit_timeline(s, tokens, n_tokens);
+         return 0;
+     }
+-    if (n_tokens > s->prefill_cap) {
+-        if (errlen) snprintf(err, errlen, "layer-slice chunk %u exceeds prefill cap %u",
+-                             n_tokens, s->prefill_cap);
+-        return 1;
+-    }
+-
+     ds4_engine *e = s->engine;
+     ds4_gpu_graph *g = &s->graph;
+-    if (!input_hc && !output_hc && output_logits &&
++    if (n_tokens <= s->prefill_cap && !input_hc && !output_hc && output_logits &&
+         layer_start == 0 && layer_end + 1u == (uint32_t)DS4_N_LAYER) {
+         bool ok = false;
+         ds4_tokens span = {0};
+@@ -79049,7 +79043,12 @@
+             }
+         }
+     }
+-    if (selected_rows && n_tokens > 1) {
++    /* The Rust adapter consumes one row per graph call. Only the wire
++     * buffers grow. The native batch path below still enforces its cap. */
++    const char *wide = getenv("RIHNO_METAL_WIDE");
++    if (selected_rows && n_tokens > 1 &&
++        (n_tokens <= s->prefill_cap ||
++         (n_tokens <= 16 && wide && !strcmp(wide, "1")))) {
+         if (pos0 == 0) {
+             fprintf(stderr, "ds4: Q4 Metal selected rows enabled\n");
+             fprintf(stderr, "ds4: Rust Metal rows active\n");
+@@ -79067,6 +79066,12 @@
+         return 0;
+     }
+ #endif
++    if (n_tokens > s->prefill_cap) {
++        if (errlen) snprintf(err, errlen, "layer-slice chunk %u exceeds prefill cap %u",
++                             n_tokens, s->prefill_cap);
++        return 1;
++    }
++
+     if (n_tokens == 1 && (pos0 > 0 || selected_rows)) {
+         if (g->raw_cap == 0) {
+             if (errlen) snprintf(err, errlen, "%s layer-slice decode has no raw KV cache",

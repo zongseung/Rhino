@@ -1,103 +1,128 @@
 # Rihno
 
-**Run one mixture-of-experts request across NVIDIA GPUs and Apple Silicon.**
+Run one DeepSeek V4 Flash Q4 request across two NVIDIA GPUs and three Apple Silicon Macs. Each stage holds a contiguous layer range, maintains local attention state and passes hidden activations to the next stage. GPU 0 computes the output logits.
 
-Rihno is a research project built on [DwarfStar (ds4)](https://github.com/antirez/ds4/tree/2c2efbae63e174619c8a5122666f075d78992153). We study how to fit DeepSeek V4 Flash Q4 on machines with 16 GB per device, and how much time each cache saves when a coding assistant revisits the same prompt.
+**2.3893 tokens/s** on four greedy coding tasks, up **5.97%** from 2.2548 tokens/s. All four responses matched the reference text, token counts and finish reasons. The 3 tokens/s target remains open.
 
-The repository contains Rust libraries, CUDA and Metal integration patches, and small hardware probes. Bring your own weights, storage, and private network. The original lab orchestrator and machine configuration are excluded.
+[Install](#build-and-test) · [Run five stages](#start-the-pipeline) · [Monitor](#install-the-monitor) · [Operations](docs/operations.md) · [Results](#five-device-results)
 
 ## One request, five devices
 
-```text
-                        WSL2                            macOS
-                ┌─────────────────────┐     ┌─────────────────────────────────┐
-Client ───────► │ GPU 0 ────► GPU 1   │ ──► │ Mac A ───► Mac C ───► Mac B     │
-                │  0–16       17–26   │     │ 27–30      31–34      35–42     │
-                └────▲────────────────┘     └─────────────────────────┬───────┘
-                     └────────────── output to coordinator ───────────┘
-```
+| Stage | Hardware | Layers | Work |
+|---|---|---|---|
+| GPU 0 | RTX 5060 Ti 16 GB | 0–19 | Coordinator, first stage and output head |
+| GPU 1 | RTX 5060 Ti 16 GB | 20–26 | CUDA worker |
+| Mac A | M4 Mac mini 16 GB | 27–30 | Metal worker and monitor host |
+| Mac C | M4 Mac mini 16 GB | 31–34 | Metal worker |
+| Mac B | M4 Mac mini 16 GB | 35–42 | Returns hidden states to GPU 0 |
 
-Two RTX 5060 Ti cards share a host with 32 GB of RAM. Three M4 Mac minis each have 16 GB of unified memory. GPU 0 coordinates the request. Each process evaluates a contiguous layer range, retains local state, and passes activations along the pipeline. The final Mac owns the output layer. Each generated token depends on all five stages.
+The GPUs share a 32 GB Windows host running WSL2. Each Mac has 16 GB unified memory. The reference setup streams routed Expert weights from local SSDs. Rust manages I/O, caching and row scheduling. [DwarfStar (ds4)](https://github.com/antirez/ds4/tree/2c2efbae63e174619c8a5122666f075d78992153) runs the distributed engine with CUDA and Metal patches. The [Strata experiments](docs/strata.md) are optional.
 
-| Component | What it does |
-| --- | --- |
-| [Rust I/O](io/src) | Splits large positioned reads across four threads, caches Q4 Expert parts and prefetches one range at a time. |
-| [CUDA](patches/cuda.patch) | Stages Expert uploads with events and adds block lookup for indexed compressed attention. [CUDA VMM](cuda/q4-pages.h) maps compressed KV storage as the sequence grows. |
-| [Metal](metal/src/lib.rs) | Rust orders downstream rows and computes their offsets. The [adapter](patches/metal.patch) calls ds4's existing Metal execution path. |
-| [Cache policy](io/src/budget.rs) | An opt-in experiment resizes CUDA Expert storage using pending KV demand, free memory and sampled transfer bandwidth. |
-| [Server](patches/server.patch) | Adds a per-request generation ceiling. Prefix reuse uses ds4's distributed disk snapshots. |
+## Five-device results
+
+The earlier baseline and final run used the same ordered prompts and model, one request at a time, temperature zero and thinking off. The final run enabled direct SSD reads into pinned buffers on GPU 0 and shared gate/up input loads in Mac B's six-expert kernel. Speculative verification was disabled.
+
+| Coding task | Input | Output | Baseline tok/s | Final tok/s |
+|---|---:|---:|---:|---:|
+| Binary search | 66 | 68 | 2.230 | 2.388 |
+| Run-length encoding | 56 | 88 | 2.380 | 2.497 |
+| Stable deduplication | 50 | 44 | 2.274 | 2.386 |
+| Implement the profiler's `summarize` function | 176 | 232 | 2.214 | 2.352 |
+| **Total** | **348** | **432** | **2.2548** | **2.3893** |
+
+| Metric | Baseline | Final |
+|---|---:|---:|
+| Server decode time | 191.594 s | 180.807 s |
+| Mean time to first text | 22.53 s | 22.36 s |
+| Total client time including prefill | 296.92 s | 284.56 s |
+| GPU 0 mean time per token including output | 186.17 ms | 159.22 ms |
+| Mac B mean time per token | 114.99 ms | 114.81 ms |
+
+Throughput is total output tokens divided by total server decode time. GPU 0 accounted for most of the observed improvement. Mac B's mean time barely changed. Both options were enabled together, with one run per configuration. The timing was collected before removing an unused prediction experiment.
+
+The final answers passed 300 Python cases, six profiler unit tests, five saved-log comparisons and 15 function contract checks. This small sample does not establish general coding accuracy or raw token-ID and logits equivalence. **500,000 tokens was a configured context limit.** The longest measured input here was 176 tokens. Long-context recall and concurrent serving remain unverified.
 
 ## Build and test
 
-Rust 1.89 or newer on macOS or Linux is enough for the CPU tests. The Rust workspace has no third-party crate dependencies.
+Use a fresh checkout on each machine. You need Git, Bash, patch, tar, Make and Rust 1.89 or newer. The Rust workspace has no external crate dependencies. Python 3.10+ runs the development tests. Supply your own compatible Flash Q4 GGUF, local SSD storage and private network. The lab GGUF was about 153 GiB. Allow additional space for builds and optional snapshots. No weights, private host configuration or raw benchmark logs are included.
 
 ```sh
 git clone https://github.com/zongseung/Rihno.git
 cd Rihno
 cargo test --workspace --release --locked --offline
 cargo build --workspace --release --locked --offline
-```
-
-For native binaries, clone upstream once per host. The preparation script extracts the pinned commit into a new directory under `target/`. It leaves the upstream checkout untouched. Use the default Cargo target directory.
-
-```sh
 git clone https://github.com/antirez/ds4.git ../ds4
 ```
 
-**Apple Silicon** requires the macOS development tools and Metal.
+The [preparation script](scripts/prepare.sh) extracts the pinned ds4 commit from that clone. Use Cargo's default target directory. It refuses to overwrite a prepared tree. Use a new checkout when upgrading.
+
+**On each Apple Silicon Mac** with Xcode command line tools and Metal, run the following from the repository root.
 
 ```sh
 ./scripts/prepare.sh metal ../ds4
 make -C target/ds4-metal -j2 ds4 ds4-server
 ```
 
-**Linux or WSL2 with NVIDIA** requires a CUDA toolkit supporting your GPU, the driver development libraries, a C++17 compiler and GNU Make. The example targets the two RTX 5060 Ti cards.
+**On the Linux or WSL2 CUDA host** install a compatible NVIDIA driver, CUDA toolkit, GNU Make and a C++17 compiler. Use the actual toolkit path. The example targets RTX 5060 Ti GPUs.
 
 ```sh
 export CUDA_HOME=/usr/local/cuda
+export PATH="$CUDA_HOME/bin:$PATH"
 ./scripts/prepare.sh cuda ../ds4
 make -C target/ds4-cuda -j2 CUDA_ARCH=sm_120 ds4 ds4-server
-./scripts/build-probes.sh
-CUDA_VISIBLE_DEVICES=0 ./target/page-test
-CUDA_VISIBLE_DEVICES=0 python3 cuda/link-probe.py
 ```
 
-To repeat the cache replay, pass the rounded median MiB/s from the link probe. The example value below came from GPU 0. Run the probe again for each GPU. The replay makes real CUDA transfers and uses synthetic KV pressure.
+## Start the pipeline
+
+The [stage launcher](scripts/run-stage.sh) runs one foreground process. It assumes private, directly reachable addresses. Set `MODEL` to an absolute local GGUF path, `COORD` to the CUDA host's private address and `LOCAL` to each worker's private address. Keep the same context on every stage. The launcher starts with an 8,192-token context and a 1 GB Expert cache target per process. These smoke-test settings differ from the measured profile.
+
+Run each line in its own configured shell on the named machine. Append `--dry-run` to inspect the arguments before loading weights.
 
 ```sh
-CUDA_VISIBLE_DEVICES=0 ./target/replay 22798
+# WSL2, first terminal
+RIHNO_TUNED=1 ./scripts/run-stage.sh gpu0
+# WSL2, second terminal
+./scripts/run-stage.sh gpu1
+# Mac A
+./scripts/run-stage.sh mac-a
+# Mac C
+./scripts/run-stage.sh mac-c
+# Mac B
+RIHNO_TUNED=1 ./scripts/run-stage.sh mac-b
 ```
 
-See the [pipeline guide](docs/pipeline.md) for worker roles, cache settings and measurement limits.
+Wait for `complete route ready` ending in `local output`. On the coordinator, check both model discovery and a short generation.
 
-## Live memory monitor
+```sh
+curl -fsS http://127.0.0.1:8080/v1/models
+curl -fsS http://127.0.0.1:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"deepseek-v4-flash","messages":[{"role":"user","content":"Return only the answer: 2+2="}],"temperature":0,"max_tokens":16,"think":false}'
+```
 
-[Install the TypeScript dashboard with curl](monitor/README.md). From Mac A, compare both GPUs and the three Macs, inspect each layer range and follow prefill progress. The read-only Python collector supports SSH probes and lab sample files. It binds to loopback and runs independently of the inference server.
+See [operations](docs/operations.md) for ports, host setup, updates and rollback. See the [pipeline guide](docs/pipeline.md) for memory budgets and the measured configuration.
 
-## Optional local gateway
+## Install the monitor
 
-The [gateway guide](gateway/README.md) shows how to issue, expire and revoke access to the loopback API. NGINX streams chat responses. Redis stores only short-lived session digests and expiry metadata. KV and Expert data stay with the inference workers. Sessions control API access only. Shared engine state still requires a trusted environment.
+Run the dashboard on Mac A with Python 3.9+ and curl. Set up the three SSH aliases in the [monitor guide](monitor/README.md) first. This command installs only the dashboard and its read-only collector.
 
-## What we measured
+```sh
+curl -fsSL https://raw.githubusercontent.com/zongseung/Rihno/main/monitor/install.sh -o rihno-install.sh
+sh rihno-install.sh
+"$HOME/.local/bin/rihno-monitor" --live
+```
 
-One five-device coding trial sent a Python binary search request A, a different Rust request B, then A again. A had 42 input and 24 output tokens. The two builds returned matching text and token counts for all three requests.
+Open [the local dashboard](http://127.0.0.1:8787/). The optional [NGINX and Redis gateway](gateway/README.md) adds expiring API sessions. Keep the API, monitor and gateway on loopback. Only trusted clients should share a model process and prefix snapshots.
 
-| Request | Time to first text, baseline → paged KV + snapshots | Decode tok/s | Total seconds |
-| --- | ---: | ---: | ---: |
-| First A | 11.79 → 15.56 s | 1.73 → 1.83 | 25.10 → 28.15 |
-| B | 6.39 → 6.45 s | 1.70 → 1.76 | 9.33 → 9.29 |
-| Repeated A | 10.90 → 1.42 s | 1.78 → 2.03 | 23.83 → 12.76 |
+## Development
 
-The repeated request restored 40 of 42 prompt tokens. The first request took longer. These prompts were too short to exercise the long-context indexed attention path. The baseline had already served one short request, and GPU 1's Expert cache target changed from 7 to 6 GiB. Treat the numbers as observations from one run per configuration. Exact token-ID equivalence, sustained throughput and multi-user performance remain open.
+- [Rust I/O](io/src) and [routed Expert staging](docs/expert-staging.md)
+- [Prefix reuse, prefill and profiling](docs/prefill.md)
+- [Experimental greedy verification](docs/verification.md)
+- [Strata compatibility](docs/strata.md) and [stage comparisons](docs/strata-stages.md)
 
-**500,000 tokens is a configured limit.** The long-context test reserves 16 output tokens after 499,984 input tokens. Validation requires completed generation, correct usage and recall at three positions. That result is pending.
-
-**Dynamic cache allocation remains experimental.** In a separate four-seed CUDA replay, mean elapsed time rose from 62.20 to 65.62 ms on GPU 0 and from 1,366.04 to 1,382.15 ms on GPU 1. Fixed allocation is the default.
-
-## Contributing
-
-Useful experiments include matched cold and warm runs, per-stage latency traces, and checking whether retaining frequently used Experts during a resize reduces transfer time. Include hardware, revision, layer ranges, cache budgets, input and output lengths, and repetitions. Remove model files, private prompts, hostnames, addresses and credentials from reports.
+Include hardware, revisions, layer ranges, cache budgets, input and output lengths and repetitions with performance reports. Remove prompts, hostnames, addresses, credentials and model data before sharing.
 
 ## Attribution
 
-The patches target [DwarfStar revision 2c2efba](https://github.com/antirez/ds4/tree/2c2efbae63e174619c8a5122666f075d78992153). Its [MIT notice](third_party/ds4-LICENSE) applies to upstream material. No separate license has been selected for original Rihno code. Model weights are distributed separately by their respective providers.
+Upstream code retains the [ds4 MIT notice](third_party/ds4-LICENSE) and the [Strata MIT notice](third_party/strata/LICENSE). See the monitor guide for design and font notices. No separate license has been selected for original Rihno code. Obtain model weights and their terms from the provider.

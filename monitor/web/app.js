@@ -1,6 +1,6 @@
 const stages = [
-    ["gpu0", "GPU 0", "0–16"],
-    ["gpu1", "GPU 1", "17–26"],
+    ["gpu0", "GPU 0", "0–19"],
+    ["gpu1", "GPU 1", "20–26"],
     ["A", "Mac A", "27–30"],
     ["C", "Mac C", "31–34"],
     ["B", "Mac B", "35–42"],
@@ -147,6 +147,14 @@ const period = el("period");
 const dialog = document.querySelector("dialog");
 const fresh = (s) => !!s && data.now - s.at <= data.interval * 2.5 && !failure;
 const status = (s) => !s ? "미수신" : !fresh(s) ? "지연" : s.pressure === 4 ? "위험" : s.pressure === 2 ? "주의" : "정상";
+function layerLabel([id, , fallback], short = false) {
+    // Standalone monitors without launcher logs retain the measured five-device profile.
+    if (!data.now || data.route === null)
+        return short ? "대기" : "경로 대기";
+    const layers = data.route ? data.route.layers[id].join("–") : fallback;
+    const output = (data.route?.output ?? "gpu0") === id;
+    return layers + (output ? (short ? " +출력" : " + 출력") : "");
+}
 function curve(id, large = false) {
     const start = data.now - Number(period.value) * 60;
     const values = (data.history[id] || []).filter(([t]) => t >= start);
@@ -178,14 +186,14 @@ function curve(id, large = false) {
   <circle cx="${x}" cy="${y}" r="2" fill="currentColor"/></svg>`;
 }
 function details(stage) {
-    const [id, name, layers] = stage, s = data.last[id];
+    const [id, name] = stage, s = data.last[id];
     el("detail-title").textContent = name + " · " + hardware(id);
     const samples = (data.history[id] || [])
         .filter(([t]) => data.now - t <= Number(period.value) * 60)
         .map(([, v]) => v);
     const items = [
         ["컴퓨터", gpu(id) ? "Windows PC · WSL2" : name + " · macOS"],
-        ["담당 레이어", layers + (id === "B" ? " + 출력" : id === "gpu0" ? " · 조정자" : "")],
+        ["담당 레이어", layerLabel(stage) + (id === "gpu0" ? " · 조정자" : "")],
         ["사용량", s ? fmt(s.used) + " / " + fmt(s.total) + " MiB" : "—"],
         [gpu(id) ? "남은 VRAM" : "회수 가능 추정치", s ? fmt(s.total - s.used) + " MiB" : "—"],
         ...(gpu(id)
@@ -209,11 +217,11 @@ function details(stage) {
 function setup() {
     sprite(el("rhino"), "rhino");
     for (const stage of stages) {
-        const [id, name, layers] = stage;
+        const [id, name] = stage;
         const device = document.createElement("button");
         device.className = "machine";
         device.id = "card" + id;
-        device.innerHTML = `<canvas width="76" height="54" aria-hidden="true"></canvas><b><i class="dot"></i>${name}</b><span data-short="L${layers}">레이어 ${layers}</span>`;
+        device.innerHTML = `<canvas width="76" height="54" aria-hidden="true"></canvas><b><i class="dot"></i>${name}</b><span data-short="대기">경로 대기</span>`;
         el("devices").append(device);
         sprite(device.querySelector("canvas"), backend(id));
         const row = document.createElement("tr");
@@ -244,8 +252,13 @@ function setup() {
 }
 function render() {
     let count = 0;
-    for (const [id] of stages) {
+    for (const stage of stages) {
+        const [id] = stage;
         const s = data.last[id], card = el("card" + id), row = el("row" + id);
+        const label = card.querySelector("span");
+        const pending = !data.now || data.route === null;
+        label.textContent = (pending ? "" : "레이어 ") + layerLabel(stage);
+        label.dataset.short = (pending ? "" : "L") + layerLabel(stage, true);
         const ok = fresh(s), warn = ok && (s?.pressure || 0) > 1;
         if (ok)
             count++;

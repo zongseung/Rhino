@@ -1,0 +1,110 @@
+--- a/ds4_distributed.c
++++ b/ds4_distributed.c
+@@ -3438,6 +3438,25 @@
+     return true;
+ }
+ 
++/* vLLM-style PP microbatching for a short tail after a cache hit.
++ * Never increase a configured cap or split a disabled pipeline. */
++static uint32_t rihno_pipeline_cap(const ds4_dist_coordinator_state *state,
++                                   const ds4_dist_route_plan *plan,
++                                   ds4_session *session, uint32_t remaining,
++                                   uint32_t cap) {
++#ifndef DS4_NO_GPU
++    extern uint32_t rihno_prefill_rows(uint32_t, uint32_t, uint32_t);
++    const char *pp = getenv("RIHNO_PP");
++    if (pp && !strcmp(pp, "1") && state && state->model_id == 0 && plan &&
++        dist_coordinator_can_pipeline_prefill(state, plan, session, remaining, 1)) {
++        return rihno_prefill_rows(remaining, plan->count + 1u, cap);
++    }
++#else
++    (void)state; (void)plan; (void)session; (void)remaining;
++#endif
++    return cap;
++}
++
+ static int dist_coordinator_prefill_chunk_cap(
+         const ds4_dist_coordinator_state *state,
+         ds4_session *session,
+@@ -3792,6 +3811,7 @@
+         return 1;
+     }
+     const uint32_t prompt_len = (uint32_t)prompt->len;
++    chunk_cap = rihno_pipeline_cap(state, plan, session, prompt_len, chunk_cap);
+     if (dist_coordinator_can_pipeline_prefill(state, plan, session, prompt_len, chunk_cap)) {
+         return dist_coordinator_prefill_prompt_pipelined(state,
+                                                         session,
+@@ -5541,6 +5561,7 @@
+         }
+         const uint32_t pos0 = (uint32_t)checkpoint->len;
+         const uint32_t suffix = (uint32_t)prompt->len - pos0;
++        chunk_cap = rihno_pipeline_cap(&d->state, &d->plan, owner, suffix, chunk_cap);
+         if (dist_coordinator_can_pipeline_prefill(&d->state, &d->plan, owner, suffix, chunk_cap)) {
+             int prefill_rc = dist_coordinator_prefill_prompt_pipelined(&d->state,
+                                                                        owner,
+--- a/ds4_server.c
++++ b/ds4_server.c
+@@ -13706,10 +13706,40 @@
+          * would silently discard the newer conversation state. */
+         kv_cache_store_current(s, slot, "evict");
+     }
++#ifndef DS4_NO_GPU
++    const char *branch = getenv("RIHNO_PREFIX");
++    /* The pinned ds4 revision identifies V4 Flash with model_id 0.
++     * Protocol continuations and multimodal snapshots use different keys. */
++    const bool learn_prefix = branch && !strcmp(branch, "1") && !multimodal &&
++        s->kv.enabled && s->kv.reject_different_quant && !s->batched_mode &&
++        j->req.api == API_OPENAI && j->req.kind == REQ_CHAT &&
++        ds4_session_is_distributed(slot->session) && ds4_engine_model_id(s->engine) == 0;
++#endif
+     if (!multimodal && cached == 0) {
+         disk_cached = kv_cache_try_load(s, slot, &j->req, &effective_prompt,
+                                         &disk_cache_path,
+                                         &disk_cache_ext_flags);
++#ifndef DS4_NO_GPU
++        /* A byte prefix may split a tokenizer merge. Reject the restored
++         * state if the exact token timeline changes at that boundary. */
++        if (learn_prefix && disk_cached > 0 &&
++            !(disk_cache_ext_flags & (KV_EXT_RESPONSES_VISIBLE | KV_EXT_THINKING_VISIBLE)) &&
++            (effective_prompt.len != j->req.prompt.len ||
++             memcmp(effective_prompt.v, j->req.prompt.v,
++                    (size_t)effective_prompt.len * sizeof(int)) != 0)) {
++            pthread_mutex_lock(&s->inference_mu);
++            ds4_session_invalidate(slot->session);
++            pthread_mutex_unlock(&s->inference_mu);
++            ds4_tokens_free(&effective_prompt);
++            effective_prompt = (ds4_tokens){0};
++            free(disk_cache_path);
++            disk_cache_path = NULL;
++            disk_cache_ext_flags = 0;
++            disk_cached = 0;
++            slot->continued_last_store_tokens = 0;
++            server_log(DS4_LOG_KVCACHE, "rihno: token boundary mismatch, prefill from start");
++        }
++#endif
+         if (disk_cached > 0) {
+             cached = disk_cached;
+             cache_source = "disk-text";
+@@ -13814,6 +13844,22 @@
+         cold_store_len = anchor >= s->kv.opt.min_tokens ?
+                          anchor : kv_cache_store_len(&s->kv, prompt_for_sync->len);
+     }
++#ifndef DS4_NO_GPU
++    if (learn_prefix && !live_materialized &&
++        !(disk_cache_ext_flags & (KV_EXT_RESPONSES_VISIBLE | KV_EXT_THINKING_VISIBLE))) {
++        extern int rihno_prefix_target(int, int, int, int, int, int);
++        const int target = rihno_prefix_target(prompt_for_sync->len, common, cached,
++            s->kv.opt.min_tokens, s->kv.opt.cold_max_tokens, s->kv.opt.boundary_align_tokens);
++        if (target > 0) {
++            /* Schedule one real sync + distributed snapshot. Never promote
++             * a common-token count to 'cached' before successfully loading. */
++            cold_store_len = target;
++            server_log(DS4_LOG_KVCACHE,
++                       "rihno: branch checkpoint planned common=%d restored=%d target=%d",
++                       common, cached, target);
++        }
++    }
++#endif
+     int suppressed_continued_last = -1;
+     if (cold_store_len >= s->kv.opt.min_tokens) {
+         /* A cold checkpoint can land exactly on the continued-checkpoint

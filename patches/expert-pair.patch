@@ -1,0 +1,147 @@
+--- a/metal/moe.metal
++++ b/metal/moe.metal
+@@ -5553,35 +5553,90 @@
+     device char *dst_gate_cur = dst_gate + (idx * args.ne0 + i12 * args.ne1 * args.ne0) * sizeof(float);
+     device char *dst_up_cur   = dst_up   + (idx * args.ne0 + i12 * args.ne1 * args.ne0) * sizeof(float);
+ 
+-    ds4_metal_args_mul_mv args0 = {
+-        args.ne00, args.ne01, 1,
+-        args.nb00, args.nb01, args.nb02, args.nb02,
+-        args.ne10, 1, 1,
+-        args.nb10, args.nb11, args.nb12, args.nb12,
+-        args.ne0, 1, args.nr0, 1, 1,
+-    };
+-
+-    kernel_mul_mv_q4_K_f32_impl<N_R0_Q4_K>(
+-        args0,
+-        src0_gate_cur,
+-        src1_cur,
+-        dst_gate_cur,
+-        shmem,
+-        tgpig,
+-        tiisg,
+-        sgitg);
+-    kernel_mul_mv_q4_K_f32_impl<N_R0_Q4_K>(
+-        args0,
+-        src0_up_cur,
+-        src1_cur,
+-        dst_up_cur,
+-        shmem,
+-        tgpig,
+-        tiisg,
+-        sgitg);
+-
++    // Keep the original six-slot dispatch and the per-projection accumulation
++    // order. Reuse the same activation tile and its sums for gate and up.
++    constexpr short nr0 = N_R0_Q4_K;
+     const short NSG = FC_mul_mv_nsg;
+-    const int first_row = (tgpig.x * NSG + sgitg) * N_R0_Q4_K;
++
++    constexpr uint16_t kmask1 = 0x3f3f;
++    constexpr uint16_t kmask2 = 0x0f0f;
++    constexpr uint16_t kmask3 = 0xc0c0;
++
++    const short ix = tiisg / 8;
++    const short it = tiisg % 8;
++    const short iq = it / 4;
++    const short ir = it % 4;
++
++    const int nb = args.ne00 / QK_K;
++
++    const int r0 = tgpig.x;
++    const int r1 = tgpig.y;
++    const int first_row = (r0 * NSG + sgitg) * nr0;
++    if (first_row >= args.ne0) return;
++    const uint64_t offset0 = (uint64_t)first_row * args.nb01;
++    device const float *y = (device const float *)(src1_cur + r1 * args.nb11);
++
++    float yl[16];
++    float yh[16];
++    float sumf[2][nr0] = {};
++
++    device const float *y4 = y + ix * QK_K + 64 * iq + 8 * ir;
++
++    uint16_t sc16[4];
++    thread const uint8_t *sc8 = (thread const uint8_t *)sc16;
++
++    for (int ib = ix; ib < nb; ib += 4) {
++        float4 sumy = {0.f, 0.f, 0.f, 0.f};
++
++        for (short i = 0; i < 8; ++i) {
++            yl[i + 0] = y4[i +   0]; sumy[0] += yl[i + 0];
++            yl[i + 8] = y4[i +  32]; sumy[1] += yl[i + 8];
++            yh[i + 0] = y4[i + 128]; sumy[2] += yh[i + 0];
++            yh[i + 8] = y4[i + 160]; sumy[3] += yh[i + 8];
++        }
++
++        FOR_UNROLL (short projection = 0; projection < 2; ++projection) {
++            device const char *base = projection == 0 ? src0_gate_cur : src0_up_cur;
++            device const block_q4_K *x = (device const block_q4_K *)(base + offset0);
++            device const uint16_t *sc = (device const uint16_t *)x[ib].scales + iq;
++            device const uint16_t *q1 = (device const uint16_t *)x[ib].qs + 16 * iq + 4 * ir;
++            device const half *dh = &x[ib].d;
++
++            for (short row = 0; row < nr0 && first_row + row < args.ne0; row++) {
++                sc16[0] = sc[0] & kmask1;
++                sc16[1] = sc[2] & kmask1;
++                sc16[2] = ((sc[4] >> 0) & kmask2) | ((sc[0] & kmask3) >> 2);
++                sc16[3] = ((sc[4] >> 4) & kmask2) | ((sc[2] & kmask3) >> 2);
++
++                device const uint16_t *q2 = q1 + 32;
++
++                float4 acc1 = {0.f, 0.f, 0.f, 0.f};
++                float4 acc2 = {0.f, 0.f, 0.f, 0.f};
++
++                FOR_UNROLL (short i = 0; i < 4; ++i) {
++                    acc1[0] += yl[2 * i + 0] * (q1[i] & 0x000F);
++                    acc1[1] += yl[2 * i + 1] * (q1[i] & 0x0F00);
++                    acc1[2] += yl[2 * i + 8] * (q1[i] & 0x00F0);
++                    acc1[3] += yl[2 * i + 9] * (q1[i] & 0xF000);
++                    acc2[0] += yh[2 * i + 0] * (q2[i] & 0x000F);
++                    acc2[1] += yh[2 * i + 1] * (q2[i] & 0x0F00);
++                    acc2[2] += yh[2 * i + 8] * (q2[i] & 0x00F0);
++                    acc2[3] += yh[2 * i + 9] * (q2[i] & 0xF000);
++                }
++
++                sumf[projection][row] += dh[0] * ((acc1[0] + 1.f / 256.f * acc1[1]) * sc8[0] +
++                                      (acc1[2] + 1.f / 256.f * acc1[3]) * sc8[1] * 1.f / 16.f +
++                                      (acc2[0] + 1.f / 256.f * acc2[1]) * sc8[4] +
++                                      (acc2[2] + 1.f / 256.f * acc2[3]) * sc8[5] * 1.f / 16.f) -
++                             dh[1] * (sumy[0] * sc8[2] + sumy[1] * sc8[3] + sumy[2] * sc8[6] + sumy[3] * sc8[7]);
++
++                q1 += args.nb01 / 2;
++                sc += args.nb01 / 2;
++                dh += args.nb01 / 2;
++            }
++        }
++        y4 += 4 * QK_K;
++    }
+     device float *gate_f32 = (device float *)dst_gate_cur;
+     device float *up_f32 = (device float *)dst_up_cur;
+     const uint64_t pair_row = (uint64_t)i12 * (uint64_t)args.nei0 + (uint64_t)idx;
+@@ -5590,11 +5645,13 @@
+     const float c = act.clamp_value;
+     const float route_weight = route_w[0];
+ 
+-    if (tiisg == 0) {
+-        for (int row = 0; row < N_R0_Q4_K && first_row + row < args.ne0; ++row) {
++    for (short row = 0; row < nr0 && first_row + row < args.ne0; ++row) {
++        float g = simd_sum(sumf[0][row]);
++        float u = simd_sum(sumf[1][row]);
++        if (tiisg == 0) {
+             const uint out_row = first_row + row;
+-            float g = gate_f32[out_row];
+-            float u = up_f32[out_row];
++            gate_f32[out_row] = g;
++            up_f32[out_row] = u;
+             if (c > 1.0e-6f) {
+                 g = min(g, c);
+                 u = clamp(u, -c, c);
+@@ -5605,6 +5662,7 @@
+     }
+ 
+     (void)tiitg;
++    (void)shmem;
+ }
+ 
+ static inline device const char *ds4_q4_group24_select(

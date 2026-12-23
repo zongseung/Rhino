@@ -4,39 +4,25 @@ Start with a small context on a trusted, private network. Follow the pinned [ups
 
 ## Example placement
 
-Each range is inclusive. Give each process a distinct reachable listener and lock file. The layer split below reflects one machine with very different PCIe link bandwidths. Measure your own links before adopting it.
+All ranges are inclusive. GPU 0 owns the output head. Mac B returns the final hidden state to GPU 0.
 
-| Host | Executable | Device selector | Role | Layers |
-| --- | --- | --- | --- | --- |
-| WSL2 | ds4-server | CUDA_VISIBLE_DEVICES=0 | coordinator | 0:16 |
-| WSL2 | ds4 | CUDA_VISIBLE_DEVICES=1 | worker | 17:26 |
-| Mac A | ds4 | Metal | worker | 27:30 |
-| Mac C | ds4 | Metal | worker | 31:34 |
-| Mac B | ds4 | Metal | worker | 35:output |
+| Role | Backend | Layers | Network port |
+|---|---|---|---:|
+| gpu0 | CUDA 0 | 0:19 | 9911 |
+| gpu1 | CUDA 1 | 20:26 | 9912 |
+| mac-a | Metal | 27:30 | 9913 |
+| mac-c | Metal | 31:34 | 9914 |
+| mac-b | Metal | 35:42 | 9915 |
 
-Set `MODEL` to the local GGUF path, `COORD` and `LOCAL` to reachable private IPs, and `PORT` to a unique worker port. Set `CACHE` to a local Expert cache budget such as `1GB`. Run from the respective prepared build directory. These examples assume direct TCP reachability. Configure routing separately for WSL2 or tunnels.
+Use the [foreground launcher](../scripts/run-stage.sh) and [deployment guide](operations.md) for a first run. The coordinator API binds to loopback on port 8080. A cumulative response limit of 1,024 tokens applies inside the shared context in the launch example. The remaining context can further limit output.
 
-```sh
-# GPU 0
-DS4_LOCK_FILE="$PWD/gpu0.lock" CUDA_VISIBLE_DEVICES=0 ./ds4-server \
-  --cuda -m "$MODEL" --ctx 8192 --prefill-chunk 4 --ssd-streaming --ssd-streaming-cold \
-  --ssd-streaming-cache-experts "$CACHE" --role coordinator --layers 0:16 \
-  --listen "$COORD" 9911 --host 127.0.0.1 --port 8080 \
-  --tokens 256 --max-completion-tokens 1024
+## Measured profile
 
-# GPU 1
-DS4_LOCK_FILE="$PWD/gpu1.lock" CUDA_VISIBLE_DEVICES=1 ./ds4 \
-  --cuda -m "$MODEL" --ctx 8192 --prefill-chunk 4 --ssd-streaming --ssd-streaming-cold \
-  --ssd-streaming-cache-experts "$CACHE" --role worker --layers 17:26 \
-  --coordinator "$COORD" 9911 --listen "$LOCAL" "$PORT"
+The [four-task comparison](../README.md#five-device-results) used the private lab launcher, WSL2 ext4 SSD storage, prefill caps of four CUDA rows and two Metal rows, an independent disk snapshot directory per run, and no speculative verification. The 500,000-token configuration was used with short prompts. The lab allowed up to 131,072 completion tokens at the server, with per-request caps of 256 for the first three tasks and 384 for the last. The largest completion was 232 tokens.
 
-# Each Mac, with LAYERS from its row above
-DS4_Q4_METAL_ROWS=1 ./ds4 --metal -m "$MODEL" --ctx 8192 --prefill-chunk 4 \
-  --ssd-streaming --ssd-streaming-cold --ssd-streaming-cache-experts "$CACHE" \
-  --role worker --layers "$LAYERS" --coordinator "$COORD" 9911 --listen "$LOCAL" "$PORT"
-```
+The lab requested 8 GB of Expert storage on each CUDA worker and a 4,096 MiB Rust host cache per CUDA process. Mac A requested 3 GiB, Mac B and C 5 GiB each. Guards or available memory can reduce actual allocations. The public launcher has no host-specific memory guard. Start small and measure the actual slot counts and memory pressure. Match the context across stages.
 
-Wait for the complete route before sending a request. Keep the working directory available for runtime assets. The generation ceiling applies inside the shared context budget. A smaller amount of remaining context can further reduce output length.
+Both measured runs enabled RIHNO_EXPERT_HEAT, RIHNO_HASH_READ, RIHNO_PREFIX, RIHNO_PP, RIHNO_MIXED_ROWS and RIHNO_METAL_WIDE on their [respective devices](prefill.md). CUDA used DS4_Q4_VMM and the per-device calibrated DS4_ADAPTIVE_MIB_S. The final run also enabled the [staging and paired Metal options](expert-staging.md). The start script leaves VMM, adaptive resizing and snapshot storage off by default. Use the snapshot options below only with private storage and matching cache policy.
 
 ## Experiments
 
@@ -54,17 +40,17 @@ Set these variables only on the indicated worker before startup. Unset flags to 
 
 The indexed lookup handles 1,024 rows of 512 FP32 values per 2 MiB block. Raw attention buffers remain on the native path. This implementation does not share blocks across sessions or implement copy-on-write.
 
-The repeated-prompt experiment used a private, empty disk snapshot directory on ext4. Add the following options to the coordinator for a dedicated run. Use a new directory for each trust boundary. Snapshots can contain sensitive prompt data.
+The final five-device experiment used a private, empty disk snapshot directory on ext4. Add the following options to the coordinator for a dedicated run. Use a new directory for each trust boundary. Snapshots can contain sensitive prompt data.
 
 ```sh
 --kv-disk-dir "$SNAPSHOTS" --kv-disk-space-mb 16384 --kv-cache-min-tokens 32 \
 --kv-cache-cold-max-tokens 500000 --kv-cache-boundary-trim-tokens 2 \
---kv-cache-boundary-align-tokens 1 --kv-cache-continued-interval-tokens 0 \
+--kv-cache-boundary-align-tokens 32 --kv-cache-continued-interval-tokens 0 \
 --kv-cache-reject-different-quant
 ```
 
 ## Interpreting measurements
 
-The README trial used a 500,000-token configuration, four-token chunks and 4 GiB of Rust host cache per CUDA process. Sampled VRAM changed from 9,142 to 9,140 MiB on GPU 0 and from 9,896 to 8,116 MiB on GPU 1. The samples were taken at different times and are unsuitable for peak-memory comparisons. The short prompts did not allocate a full context.
+To build the optional CUDA probes, run `./scripts/build-probes.sh` after preparing CUDA. Measure each link individually with `CUDA_VISIBLE_DEVICES=0 python3 cuda/link-probe.py` and repeat for GPU 1. Use the rounded median MiB/s for the corresponding device.
 
-The separate replay used 192 requests per seed across 40 keys. It compared 28 fixed slots with 24–32 dynamic slots at 13.5 MiB each. A long-context job ran concurrently. Repeat the replay on idle devices before drawing performance conclusions. Report prefill and decode separately and check token IDs and EOS against a reference before comparing speed.
+The five-stage profiler reads coordinator logs with DS4_DIST_DECODE_PROFILE=1 and --debug enabled. See [measurement instructions](prefill.md#profile-five-stage-generation). Compare responses and finish reasons separately from throughput. The [Strata compatibility check](strata.md) is independent of the worker launcher.

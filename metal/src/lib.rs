@@ -1,4 +1,5 @@
 //! Synchronous row scheduling for the downstream Q4 Metal layer slice.
+pub use rihno_prefill as prefill;
 use std::ffi::{c_int, c_void};
 type Evaluate = unsafe extern "C" fn(*mut c_void, u32, u32, u64, bool) -> c_int;
 
@@ -89,6 +90,15 @@ mod tests {
                 (1, 3, 16384, true)
             ]
         );
+    }
+    #[test]
+    fn wide_wire_batch_resumes_at_checkpoint() {
+        let mut t = Trace::default();
+        assert_eq!(run(&mut t, 16, 4096, 16384, true), 0);
+        assert_eq!(t.rows.len(), 16);
+        for (i, &row) in t.rows.iter().enumerate() {
+            assert_eq!(row, (i as u32, 4096 + i as u32, i as u64 * 16384, i == 15));
+        }
     }
     #[test]
     fn error_stops_batch() {

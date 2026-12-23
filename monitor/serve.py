@@ -1,5 +1,6 @@
 """Read-only, loopback monitor for the five-stage Flash Q4 profile."""
 import argparse
+from copy import copy
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -46,19 +47,26 @@ def parse(text):
     return data
 
 
-def vm(text):
-    lines = text.splitlines()
-    total, pressure = int(lines[0]) >> 20, int(lines[1])
-    swap = re.search(r"used =\s*([\d.]+)M", lines[2])
+def vm(text, capacity_mib=None):
+    pressure = swap = None
+    if capacity_mib is None:
+        lines = text.splitlines()
+        total, pressure = int(lines[0]) >> 20, int(lines[1])
+        match = re.search(r"used =\s*([\d.]+)M", lines[2])
+        if not match:
+            raise ValueError("invalid swap data")
+        swap = math.ceil(float(match[1]))
+    else:
+        total = capacity_mib
     page = re.search(r"page size of (\d+)", text)
     pages = re.findall(r"^(?:Pages free|File-backed pages):\s*(\d+)", text, re.M)
-    if not (swap and page and len(pages) == 2):
+    if not (page and len(pages) == 2):
         raise ValueError("incomplete vm_stat")
     available = (sum(map(int, pages))*int(page[1])) >> 20
     if not total or not 0 <= available <= total:
         raise ValueError("invalid memory sample")
     return dict(used=total-available, total=total, pressure=pressure,
-                swap=math.ceil(float(swap[1])), rss=None)
+                swap=swap, rss=None)
 
 
 def tail(path, size):
@@ -116,11 +124,74 @@ def probe(args, host):
                 text = run(ssh + ['f=' + name + '; test $(( $(date +%s) - $(stat -f %m "$f") )) '
                                   '-lt 15 && tail -c 8192 "$f" | grep "^t=" | tail -1'])
             stats = parse(text).get("A")
+        elif host == "A" and args.local_mib:
+            stats = vm(run(["/usr/bin/vm_stat"]), args.local_mib)
         else:
             stats = vm(run(["sh", "-c", VM] if host == "A" else ssh + [VM]))
         return {host: stats} if stats else {}
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         return {}
+
+
+def parse_route(control):
+    """Expose only the layer ranges and output owner of the five-stage Q4 route."""
+    marker = "complete route ready: "
+    line = next((s for s in reversed(control.splitlines()) if marker in s), "")
+    parts = line.partition(marker)[2].split(" -> ")
+    local = parts[-1] == "local output"
+    if local:
+        parts.pop()
+    if len(parts) != 5:
+        return None
+    layers = {}
+    first = 0
+    for device, part in zip(("gpu0", "gpu1", "A", "C", "B"), parts):
+        prefix = "local " if device == "gpu0" else r"\S+ Q4 "
+        match = re.fullmatch(prefix + r"([0-9]{1,2}):([0-9]{1,2}|output)", part)
+        if not match or int(match[1]) != first:
+            return None
+        has_head = match[2] == "output"
+        if has_head != (device == "B" and not local):
+            return None
+        last = 42 if has_head else int(match[2])
+        if not first <= last <= 42:
+            return None
+        layers[device] = [first, last]
+        first = last + 1
+    if first != 43:
+        return None
+    return dict(layers=layers, output="gpu0" if local else "B")
+
+
+def active_logs(args):
+    """Select one complete five-stage route per sample, including after restart."""
+    if not getattr(args, "follow_runs", None):
+        return args
+    candidates = []
+    now = time.time()
+    for d in Path(args.follow_runs).glob("q4-*"):
+        if not re.fullmatch(r"q4-[a-f0-9]{16}", d.name) or d.is_symlink():
+            continue
+        try:
+            stamp = (d / "a.log").stat().st_mtime
+            if not -5 <= now - stamp < 15:
+                continue
+            if "stopped peak_" in tail(d / "a.log", 2048):
+                continue
+            control = tail(d / "control.log", 65536)
+            if "complete route ready" in control:
+                candidates.append((stamp, d, parse_route(control)))
+        except OSError:
+            continue
+    if not candidates:
+        return None
+    _, d, route = max(candidates)
+    current = copy(args)
+    current.route = route
+    current.local_log = str(d / "a.log")
+    current.worker_log = f"Documents/ds4q2/{d.name}/metal.log"
+    current.gpu_log = f"/mnt/d/DS4/{d.name}/mixed-coord.log"
+    return current
 
 
 class Monitor:
@@ -131,6 +202,18 @@ class Monitor:
         self.archive = read_samples(args.samples)
         self.last_read = time.monotonic()
         self.interval = 5 if args.live else 60
+        self.active_run = None
+        self.route = None
+
+    def record(self, current, data):
+        with self.lock:
+            run = getattr(current, "local_log", None)
+            route = getattr(current, "route", None)
+            if self.active_run != run or self.route != route:
+                self.rows.clear()
+                self.active_run = run
+                self.route = route
+            self.rows.append((int(time.time()), data))
 
     def collect(self):
         with ThreadPoolExecutor(4) as pool:
@@ -143,11 +226,12 @@ class Monitor:
                             with self.lock:
                                 self.archive = samples
                     if self.args.live:
+                        current = active_logs(self.args)
+                        hosts = ("cuda", "A", "B", "C") if current else ("cuda",)
                         data = {}
-                        for row in pool.map(lambda h: probe(self.args, h), ("cuda", "A", "B", "C")):
+                        for row in pool.map(lambda h: probe(current or self.args, h), hosts):
                             data.update(row)
-                        with self.lock:
-                            self.rows.append((int(time.time()), data))
+                        self.record(current, data)
                 time.sleep(max(0.1, 5-(time.monotonic()-start)))
 
     def snapshot(self):
@@ -156,6 +240,7 @@ class Monitor:
             # Live values win at equal timestamps. Backfill periods without a browser.
             archive = self.archive
             live = list(self.rows)
+            route = self.route
         rows = sorted(({**dict(archive), **dict(live)}).items())
         now = int(time.time())
         last, history = {}, {}
@@ -170,7 +255,10 @@ class Monitor:
                         and last[key]["size"] == values["size"]):
                     continue
                 last[key] = dict(at=stamp, **values)
-        return dict(now=now, interval=self.interval, last=last, history=history)
+        result = dict(now=now, interval=self.interval, last=last, history=history)
+        if getattr(self.args, "follow_runs", None):
+            result["route"] = route
+        return result
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -207,10 +295,14 @@ if __name__ == "__main__":
     parser.add_argument("--samples", help="path to a local five-device samples.log")
     parser.add_argument("--live", action="store_true", help="read Mac A locally and use SSH aliases")
     parser.add_argument("--ssh-config", help="optional OpenSSH config file")
+    parser.add_argument("--local-mib", type=int, help="use vm_stat only with known Mac A RAM in MiB")
     parser.add_argument("--local-log", help="Mac A guard log instead of vm_stat")
     parser.add_argument("--worker-log", help="same guard log path on Mac B and C, relative to home")
     parser.add_argument("--gpu-log", help="optional coordinator log on rihno-cuda")
+    parser.add_argument("--follow-runs", help="follow active q4-* directories in the five-stage launcher")
     args = parser.parse_args()
+    if args.follow_runs and (not args.live or args.local_log or args.worker_log or args.gpu_log):
+        parser.error("--follow-runs requires --live and replaces the three explicit log paths")
     if not (args.samples or args.live):
         parser.error("provide --samples FILE or --live")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)

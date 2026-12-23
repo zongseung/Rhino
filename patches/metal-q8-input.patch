@@ -1,0 +1,53 @@
+--- a/metal/dense.metal
++++ b/metal/dense.metal
+@@ -169,6 +169,18 @@
+             if (tiisg == 0) dst_f32[r0 + row] = tot;
+         }
+     }
++}
++
++// Match the CUDA Q8_0 activation grid. Four adjacent lanes load
++// eight floats each from a single aligned block of 32 activations.
++static inline void rihno_cuda_q8_input(thread float *v) {
++    float peak = 0.0f;
++    for (short j = 0; j < 8; ++j) peak = max(peak, abs(v[j]));
++    peak = max(peak, simd_shuffle_xor(peak, ushort(1)));
++    peak = max(peak, simd_shuffle_xor(peak, ushort(2)));
++    float scale = peak / 127.0f;
++    float inv = scale > 0.0f ? 1.0f / scale : 0.0f;
++    for (short j = 0; j < 8; ++j) v[j] = clamp(rint(v[j] * inv), -127.0f, 127.0f) * scale;
+ }
+ 
+ template<short NR0, typename args_t>
+@@ -225,6 +237,7 @@
+             yl[i] = y0[i];
+             yl[i + 4] = y1[i];
+         }
++        rihno_cuda_q8_input(yl);
+ 
+         for (short row = 0; row < NR0; row++) {
+             device const int8_t * qs = ax[row][ib].qs + il*NQ;
+@@ -465,6 +478,7 @@
+                 }
+             }
+         }
++        if (!ROUND && !ROUND_IN && !ROPE_IN && !ROPE_OUT) rihno_cuda_q8_input(yl);
+ 
+         for (short row = 0; row < NR0; row++) {
+             device const int8_t * qs = ax[row][ib].qs + il*NQ;
+@@ -1243,6 +1257,7 @@
+         FOR_UNROLL (short i = 0; i < NQ; ++i) {
+             yl[i] = yb[i];
+         }
++        rihno_cuda_q8_input(yl);
+ 
+         FOR_UNROLL (short row = 0; row < NR0; ++row) {
+             const int out_row = r0 + row;
+@@ -1371,6 +1386,7 @@
+         FOR_UNROLL (short i = 0; i < NQ; ++i) {
+             yl[i] = yb[i];
+         }
++        if (!ROUND_GATE_UP) rihno_cuda_q8_input(yl);
+ 
+         FOR_UNROLL (short row = 0; row < NR0; ++row) {
+             device const int8_t *qg = ag[row][ib].qs + il * NQ;

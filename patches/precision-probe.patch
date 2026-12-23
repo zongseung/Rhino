@@ -1,0 +1,30 @@
+--- a/ds4.c
++++ b/ds4.c
+@@ -14895,6 +14895,27 @@
+ static void kv_cache_push_comp(float *rows, uint32_t *n_rows, uint32_t cap_rows, uint32_t row_dim, const float *kv) {
+     if (*n_rows >= cap_rows) ds4_die("compressed KV cache capacity exceeded");
+     float *dst = rows + (uint64_t)(*n_rows) * row_dim;
++    /* Only compiled into the standalone, single-threaded precision probe.
++     * Keep indexer storage and model-specific quantization unchanged. */
++    if (row_dim == DS4_N_HEAD_DIM && rihno_probe_mode >= 0) {
++        for (uint32_t i = 0; i < row_dim; i++) {
++            const float x = kv[i];
++            float value = x;
++            if (rihno_probe_mode == 1) value = f16_to_f32(f32_to_f16(x));
++            if (rihno_probe_mode == 2) {
++                uint32_t bits;
++                memcpy(&bits, &x, sizeof bits);
++                bits = (bits + 0x7fffu + ((bits >> 16) & 1u)) & 0xffff0000u;
++                memcpy(&value, &bits, sizeof value);
++            }
++            const double delta = (double)x - value;
++            rihno_probe_err += delta * delta;
++            rihno_probe_norm += (double)x * x;
++            dst[i] = value;
++        }
++        (*n_rows)++;
++        return;
++    }
+     for (uint32_t i = 0; i < row_dim; i++) dst[i] = f16_to_f32(f32_to_f16(kv[i]));
+     (*n_rows)++;
+ }

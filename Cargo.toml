@@ -1,5 +1,5 @@
 [workspace]
-members = ["io", "metal"]
+members = ["io", "metal", "prefill"]
 resolver = "2"
 
 [profile.release]
