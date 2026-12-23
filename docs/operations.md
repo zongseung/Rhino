@@ -2,7 +2,7 @@
 
 ## Deployment boundary
 
-Use one operator-managed cluster on a private network. Run the model and dashboard from versioned checkouts. Keep models, launch environment files, SSH configuration, logs and KV snapshots outside the repository. Build the native executables on the target platform. Keep each prepared directory and its Metal shaders together. Distributing prebuilt binaries would require separate runtime compatibility checks and a licensing decision for original Rihno code.
+Use one operator-managed cluster on a private network. Run the model and dashboard from versioned checkouts. Keep models, launch environment files, SSH configuration, logs and KV snapshots outside the repository. Build the native executables on the target platform. Keep each prepared directory and its Metal shaders together. Distributing prebuilt binaries would require separate runtime compatibility checks and a licensing decision for original Rhino code.
 
 The [dashboard installer](../monitor/install.sh) installs a Python collector and prebuilt web files under a user prefix. It verifies a pinned payload. It does not install CUDA, run the engine or configure remote login. The [gateway](../gateway/README.md) is optional and needs separate dependencies. The engine works without either service.
 
@@ -25,7 +25,7 @@ Keep worker listeners on the private network. Use authenticated tunnels for off-
 
 ## Launch
 
-Use the [build instructions](../README.md#build-and-test) on every host. Pin the same Rihno commit with `git checkout --detach COMMIT` in each clean clone before building. Compare the model digest across complete GGUF copies with `shasum -a 256` on macOS or `sha256sum` on Linux. For layer packs, verify the source digest and the range recorded when generating the pack.
+Use the [build instructions](../README.md#build-and-test) on every host. Pin the same Rhino commit with `git checkout --detach COMMIT` in each clean clone before building. Compare the model digest across complete GGUF copies with `shasum -a 256` on macOS or `sha256sum` on Linux. For layer packs, verify the source digest and the range recorded when generating the pack.
 
 In each shell set the following variables. Replace the example addresses and paths with local values. GPU 1 normally shares the coordinator's private host address. For each Mac, use that Mac's reachable address as LOCAL.
 

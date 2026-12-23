@@ -1,4 +1,4 @@
-# Rihno monitor
+# Rhino monitor
 
 A Korean-language dashboard for the five-device Flash Q4 profile. Run it on Mac A. The interface and metrics API share a read-only loopback server. The monitor does not require Redis, model files, an API key or a running generation job.
 
@@ -7,23 +7,25 @@ A Korean-language dashboard for the five-device Flash Q4 profile. Run it on Mac 
 Requires Python 3.9 or newer and curl. The installer fetches a pinned revision, checks the files and installs a user-local command. It needs no administrator privileges, npm or background service.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zongseung/Rihno/main/monitor/install.sh -o rihno-install.sh
-sh rihno-install.sh
-"$HOME/.local/bin/rihno-monitor" --live
+curl -fsSL https://raw.githubusercontent.com/zongseung/Rhino/main/monitor/install.sh -o rhino-install.sh
+sh rhino-install.sh
+"$HOME/.local/bin/rhino-monitor" --live
 ```
 
-Open [the dashboard](http://127.0.0.1:8787). Stop the foreground process with Ctrl+C. Set `PREFIX` before installing to change the destination from `$HOME/.local`. A launcher and a versioned directory under `$PREFIX/share/rihno-monitor` are the only installed files.
+Open [the dashboard](http://127.0.0.1:8787). Stop the foreground process with Ctrl+C. Set `PREFIX` before installing to change the destination from `$HOME/.local`. A launcher and a versioned directory under `$PREFIX/share/rhino-monitor` are the only installed files.
 
 ## Live inputs
+
+Existing installations with the old SSH aliases can pass `--ssh-prefix rihno` to `rhino-monitor`. The new command installs alongside the previous launcher.
 
 Use existing, trusted SSH host aliases in your OpenSSH config. Authenticate to the intended hosts and verify their host keys before starting. Pass `--ssh-config FILE` for a separate config. The collector uses strict host checks and non-interactive authentication.
 
 | Source | Role | Required command |
 | --- | --- | --- |
 | Local machine | Mac A, layers 27–30 | macOS sysctl and vm_stat |
-| rihno-cuda | WSL2, GPU 0 and GPU 1, layers 0–19 and 20–26, output on GPU 0 | nvidia-smi |
-| rihno-c | Mac C, layers 31–34 | macOS sysctl and vm_stat |
-| rihno-b | Mac B, layers 35–42 | macOS sysctl and vm_stat |
+| rhino-cuda | WSL2, GPU 0 and GPU 1, layers 0–19 and 20–26, output on GPU 0 | nvidia-smi |
+| rhino-c | Mac C, layers 31–34 | macOS sysctl and vm_stat |
+| rhino-b | Mac B, layers 35–42 | macOS sysctl and vm_stat |
 
 The model, hardware labels and stage order are fixed to this experiment. With `--follow-runs`, layer ranges and the output device follow the last complete Q4 route in the selected run's `control.log`. The API adds a `route` object with inclusive `layers` ranges and an `output` device ID, or `null` while the route is unavailable. Other modes retain the measured five-device layout. Device status indicates recent telemetry. The moving squares illustrate stage order. Neither proves that a particular inference request reached a stage.
 

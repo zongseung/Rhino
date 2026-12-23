@@ -105,7 +105,7 @@ def probe(args, host):
            "-oConnectTimeout=3"]
     if args.ssh_config:
         ssh += ["-F", args.ssh_config]
-    ssh.append("rihno-" + host.lower())
+    ssh.append(getattr(args, "ssh_prefix", "rhino") + "-" + host.lower())
     try:
         if host == "cuda":
             command = SMI
@@ -294,11 +294,13 @@ if __name__ == "__main__":
     parser.add_argument("--port", default=8787, type=int)
     parser.add_argument("--samples", help="path to a local five-device samples.log")
     parser.add_argument("--live", action="store_true", help="read Mac A locally and use SSH aliases")
+    parser.add_argument("--ssh-prefix", choices=("rhino", "rihno"), default="rhino",
+                        help="use rihno for SSH aliases created before the rename")
     parser.add_argument("--ssh-config", help="optional OpenSSH config file")
     parser.add_argument("--local-mib", type=int, help="use vm_stat only with known Mac A RAM in MiB")
     parser.add_argument("--local-log", help="Mac A guard log instead of vm_stat")
     parser.add_argument("--worker-log", help="same guard log path on Mac B and C, relative to home")
-    parser.add_argument("--gpu-log", help="optional coordinator log on rihno-cuda")
+    parser.add_argument("--gpu-log", help="optional coordinator log on rhino-cuda")
     parser.add_argument("--follow-runs", help="follow active q4-* directories in the five-stage launcher")
     args = parser.parse_args()
     if args.follow_runs and (not args.live or args.local_log or args.worker_log or args.gpu_log):
@@ -308,5 +310,5 @@ if __name__ == "__main__":
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     server.monitor = Monitor(args)
     threading.Thread(target=server.monitor.collect, daemon=True).start()
-    print(f"Rihno  http://127.0.0.1:{server.server_port}", flush=True)
+    print(f"Rhino  http://127.0.0.1:{server.server_port}", flush=True)
     server.serve_forever()

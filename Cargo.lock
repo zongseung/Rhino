@@ -6,16 +6,16 @@ version = 4
 name = "ds4-io"
 version = "0.1.0"
 dependencies = [
- "rihno-prefill",
+ "rhino-prefill",
 ]
 
 [[package]]
 name = "ds4-metal"
 version = "0.1.0"
 dependencies = [
- "rihno-prefill",
+ "rhino-prefill",
 ]
 
 [[package]]
-name = "rihno-prefill"
+name = "rhino-prefill"
 version = "0.1.0"

@@ -1,5 +1,5 @@
 //! Synchronous row scheduling for the downstream Q4 Metal layer slice.
-pub use rihno_prefill as prefill;
+pub use rhino_prefill as prefill;
 use std::ffi::{c_int, c_void};
 type Evaluate = unsafe extern "C" fn(*mut c_void, u32, u32, u64, bool) -> c_int;
 

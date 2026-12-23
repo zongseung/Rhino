@@ -1,10 +1,14 @@
-# Rihno
+# Rhino
 
 Run one DeepSeek V4 Flash Q4 request across two NVIDIA GPUs and three Apple Silicon Macs. Each stage holds a contiguous layer range, maintains local attention state and passes hidden activations to the next stage. GPU 0 computes the output logits.
 
 **2.3893 tokens/s** on four greedy coding tasks, up **5.97%** from 2.2548 tokens/s. All four responses matched the reference text, token counts and finish reasons. The 3 tokens/s target remains open.
 
 [Install](#build-and-test) · [Run five stages](#start-the-pipeline) · [Monitor](#install-the-monitor) · [Operations](docs/operations.md) · [Results](#five-device-results)
+
+## Upgrading from Rihno
+
+Update an existing checkout with `git remote set-url origin https://github.com/zongseung/Rhino.git`. The monitor command is now `rhino-monitor`. For existing SSH aliases use `--ssh-prefix rihno`. Engine environment variables with the `RIHNO_` prefix and native symbols retain their original spelling for compatibility with deployed CUDA and Metal workers.
 
 ## One request, five devices
 
@@ -47,8 +51,8 @@ The final answers passed 300 Python cases, six profiler unit tests, five saved-l
 Use a fresh checkout on each machine. You need Git, Bash, patch, tar, Make and Rust 1.89 or newer. The Rust workspace has no external crate dependencies. Python 3.10+ runs the development tests. Supply your own compatible Flash Q4 GGUF, local SSD storage and private network. The lab GGUF was about 153 GiB. Allow additional space for builds and optional snapshots. No weights, private host configuration or raw benchmark logs are included.
 
 ```sh
-git clone https://github.com/zongseung/Rihno.git
-cd Rihno
+git clone https://github.com/zongseung/Rhino.git
+cd Rhino
 cargo test --workspace --release --locked --offline
 cargo build --workspace --release --locked --offline
 git clone https://github.com/antirez/ds4.git ../ds4
@@ -107,9 +111,9 @@ See [operations](docs/operations.md) for ports, host setup, updates and rollback
 Run the dashboard on Mac A with Python 3.9+ and curl. Set up the three SSH aliases in the [monitor guide](monitor/README.md) first. This command installs only the dashboard and its read-only collector.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zongseung/Rihno/main/monitor/install.sh -o rihno-install.sh
-sh rihno-install.sh
-"$HOME/.local/bin/rihno-monitor" --live
+curl -fsSL https://raw.githubusercontent.com/zongseung/Rhino/main/monitor/install.sh -o rhino-install.sh
+sh rhino-install.sh
+"$HOME/.local/bin/rhino-monitor" --live
 ```
 
 Open [the local dashboard](http://127.0.0.1:8787/). The optional [NGINX and Redis gateway](gateway/README.md) adds expiring API sessions. Keep the API, monitor and gateway on loopback. Only trusted clients should share a model process and prefix snapshots.
@@ -125,4 +129,4 @@ Include hardware, revisions, layer ranges, cache budgets, input and output lengt
 
 ## Attribution
 
-Upstream code retains the [ds4 MIT notice](third_party/ds4-LICENSE) and the [Strata MIT notice](third_party/strata/LICENSE). See the monitor guide for design and font notices. No separate license has been selected for original Rihno code. Obtain model weights and their terms from the provider.
+Upstream code retains the [ds4 MIT notice](third_party/ds4-LICENSE) and the [Strata MIT notice](third_party/strata/LICENSE). See the monitor guide for design and font notices. No separate license has been selected for original Rhino code. Obtain model weights and their terms from the provider.

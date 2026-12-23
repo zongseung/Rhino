@@ -7,4 +7,4 @@ edition = "2021"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-rihno-prefill = { path = "../prefill" }
+rhino-prefill = { path = "../prefill" }

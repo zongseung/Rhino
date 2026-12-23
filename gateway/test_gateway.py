@@ -48,7 +48,7 @@ class Gateway(unittest.TestCase):
         proc = subprocess.Popen([
             sys.executable, str(Path(__file__).with_name("serve.py")),
             "--port", str(self.port), "--engine", str(self.engine.server_port),
-            "--ttl", "2"], env=dict(os.environ, RIHNO_ISSUER=self.issuer))
+            "--ttl", "2"], env=dict(os.environ, RHINO_ISSUER=self.issuer))
         self.addCleanup(proc.wait, 8)
         self.addCleanup(proc.terminate)
         self.addCleanup(self.engine.release.set)

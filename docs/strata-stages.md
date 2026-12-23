@@ -1,6 +1,6 @@
 # DeepSeek V4 Flash Q4 verification workers
 
-This harness exercises a short sequence on all 43 blocks. The model reader is the [patched Strata reader](strata.md). The Rihno FFN implementation uses Strata dequantizers on CPU or row kernels on CUDA and Metal. The CPU bridge in [attention.c](../strata/attention.c) uses DwarfStar's Flash attention, compression, KV cache, hyper-connections and normalization. The production server is a separate process with separate KV state.
+This harness exercises a short sequence on all 43 blocks. The model reader is the [patched Strata reader](strata.md). The Rhino FFN implementation uses Strata dequantizers on CPU or row kernels on CUDA and Metal. The CPU bridge in [attention.c](../strata/attention.c) uses DwarfStar's Flash attention, compression, KV cache, hyper-connections and normalization. The production server is a separate process with separate KV state.
 
 ## Build
 

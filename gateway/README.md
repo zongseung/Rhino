@@ -17,7 +17,7 @@ python -m pip install -r gateway/requirements.txt
 python gateway/test_gateway.py
 
 # Keep this shell open. Avoid tracing or logging secrets.
-export RIHNO_ISSUER="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+export RHINO_ISSUER="$(python -c 'import secrets; print(secrets.token_hex(32))')"
 python gateway/serve.py --engine 8080 --port 8181 --ttl 3600 &
 gateway_pid=$!
 ```
@@ -26,19 +26,19 @@ Once the gateway is listening, issue a client session in the same shell. Keep th
 
 ```bash
 base=http://127.0.0.1:8181
-session="$(printf 'Authorization: Bearer %s\n' "$RIHNO_ISSUER" | \
+session="$(printf 'Authorization: Bearer %s\n' "$RHINO_ISSUER" | \
   curl -fsS -X POST -H @- "$base/session" | \
   python -c 'import sys,json; print(json.load(sys.stdin)["token"])')"
-unset RIHNO_ISSUER
+unset RHINO_ISSUER
 
-rihno_request() {
+rhino_request() {
   printf 'Authorization: Bearer %s\n' "$session" | curl -fsS -H @- "$@"
 }
-rihno_request "$base/v1/models"
-rihno_request -N -H 'Content-Type: application/json' "$base/v1/chat/completions" \
+rhino_request "$base/v1/models"
+rhino_request -N -H 'Content-Type: application/json' "$base/v1/chat/completions" \
   -d '{"model":"deepseek-v4-flash","messages":[{"role":"user","content":"Hello"}],"stream":true,"max_tokens":16}'
-rihno_request "$base/session"
-rihno_request -X DELETE "$base/session"
+rhino_request "$base/session"
+rhino_request -X DELETE "$base/session"
 unset session
 kill "$gateway_pid"
 wait "$gateway_pid"

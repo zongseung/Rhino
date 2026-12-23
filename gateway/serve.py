@@ -68,7 +68,7 @@ class Sessions(BaseHTTPRequestHandler):
 
 
 def session_key(token):
-    return "rihno:v1:" + hashlib.sha256(token.encode()).hexdigest()
+    return "rhino:v1:" + hashlib.sha256(token.encode()).hexdigest()
 
 
 def stop(process):
@@ -82,7 +82,7 @@ def stop(process):
 
 
 def serve(args, issuer):
-    with tempfile.TemporaryDirectory(prefix="rihno-") as folder, \
+    with tempfile.TemporaryDirectory(prefix="rhino-") as folder, \
             HTTPServer(("127.0.0.1", 0), Sessions) as http:
         socket = str(Path(folder) / "redis.sock")
         http.issuer, http.ttl, http.timeout = issuer, args.ttl, 0.25
@@ -131,9 +131,9 @@ if __name__ == "__main__":
     if not (0 < args.port <= 65535 and 0 < args.engine <= 65535
             and args.port != args.engine and 1 <= args.ttl <= 86400):
         parser.error("choose distinct valid ports and a TTL from 1 to 86400 seconds")
-    issuer = os.environ.pop("RIHNO_ISSUER", "")
+    issuer = os.environ.pop("RHINO_ISSUER", os.environ.pop("RIHNO_ISSUER", ""))
     if not re.fullmatch(r"[a-f0-9]{64}", issuer):
-        parser.error("set RIHNO_ISSUER to 32 random bytes in lowercase hex")
+        parser.error("set RHINO_ISSUER to 32 random bytes in lowercase hex")
     if os.geteuid() == 0:
         parser.error("run as an unprivileged user")
     signal.signal(signal.SIGTERM, shutdown)

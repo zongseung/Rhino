@@ -1,6 +1,6 @@
 //! Four disjoint positioned reads into the caller's pinned staging buffer.
 //! Three persistent workers per CUDA process. The caller reads the last stripe.
-pub use rihno_prefill as prefill;
+pub use rhino_prefill as prefill;
 use std::{
     ffi::c_void,
     io,

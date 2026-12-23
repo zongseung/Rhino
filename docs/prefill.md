@@ -1,6 +1,6 @@
 # Shared code prefixes and distributed prefill
 
-The opt-in policy adapts the full-block rule in [vLLM automatic prefix caching](https://docs.vllm.ai/en/latest/design/prefix_caching/) and the microbatch sizing in [vLLM pipeline parallelism](https://docs.vllm.ai/en/latest/configuration/optimization/). Rihno uses its own [Rust implementation](../prefill/src/lib.rs) and the pinned ds4 snapshot format. Each checkpoint holds a complete distributed state. There is no shared GPU block pool across users.
+The opt-in policy adapts the full-block rule in [vLLM automatic prefix caching](https://docs.vllm.ai/en/latest/design/prefix_caching/) and the microbatch sizing in [vLLM pipeline parallelism](https://docs.vllm.ai/en/latest/configuration/optimization/). Rhino uses its own [Rust implementation](../prefill/src/lib.rs) and the pinned ds4 snapshot format. Each checkpoint holds a complete distributed state. There is no shared GPU block pool across users.
 
 ## Coordinator
 
