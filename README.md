@@ -1,132 +1,66 @@
-# Rhino
+# Nemotron-agent
 
-Run one DeepSeek V4 Flash Q4 request across two NVIDIA GPUs and three Apple Silicon Macs. Each stage holds a contiguous layer range, maintains local attention state and passes hidden activations to the next stage. GPU 0 computes the output logits.
+Mac mini 세 대에서 NVIDIA Nemotron Labs Cascade 3 30B A3B 4bit를 실행하고 OpenCode에 연결하는 EXO 확장 프로젝트다. EXO v1.0.71의 변경 파일과 Rust 도구 결과 처리기, 검색 모듈, OpenCode 설정 예제, 회귀 테스트를 포함한다.
 
-**2.3893 tokens/s** on four greedy coding tasks, up **5.97%** from 2.2548 tokens/s. All four responses matched the reference text, token counts and finish reasons. The 3 tokens/s target remains open.
+## 무엇을 개선하나
 
-[Install](#build-and-test) · [Run five stages](#start-the-pipeline) · [Monitor](#install-the-monitor) · [Operations](docs/operations.md) · [Results](#five-device-results)
+- **입력 재사용** — 검증된 공통 토큰 안에서 복원할 수 있는 가장 긴 위치를 선택한다. 하이브리드 모델의 순차 상태는 항목당 최대 세 지점에 둔다. 고정 지침 끝, 마지막 질문 직전, 생성 직전을 우선한다.
+- **메모리 관리** — 장치별 메모리 사용률 중 최댓값을 본다. 짧은 보조 요청 하나가 유일한 긴 캐시를 밀어낼 때 보조 요청의 캐시 저장을 한 번 생략할 수 있다. 높은 메모리 압박에서는 기존 제거 정책으로 돌아간다.
+- **도구 결과** — Rust가 모델 토크나이저로 도구 결과를 제한한다. 큰 파일의 첫 페이지는 질문에 맞는 줄을 우선한다. Node의 인메모리 SQLite FTS5를 사용할 수 없으면 Rust 검색을 사용한다. 클라이언트 파일 경로를 서버에서 열지 않는다.
+- **에이전트** — 함수 도구 순서를 고정한다. 같은 요청에 이미 있는 긴 스킬의 동일한 재호출은 첫 본문을 참조하고 새 인자를 유지한다. 연결이 끊긴 요청과 대기 작업 정리, 요약 출력 제한과 반복 생성 감지도 포함한다.
 
-## Upgrading from Rihno
+## 구성
 
-Update an existing checkout with `git remote set-url origin https://github.com/zongseung/Rhino.git`. The monitor command is now `rhino-monitor`. For existing SSH aliases use `--ssh-prefix rihno`. Engine environment variables with the `RIHNO_` prefix and native symbols retain their original spelling for compatibility with deployed CUDA and Metal workers.
+| 경로 | 용도 |
+|---|---|
+| [overlay/src/exo](overlay/src/exo) | EXO의 수정 및 신규 Python 파일 13개 |
+| [upstream.json](upstream.json) | 적용할 EXO 태그와 변경 대상 원본 파일의 SHA-256 |
+| [token-budget](token-budget) | Rust 및 PyO3 기반의 토큰 제한과 검색 |
+| [context-mode](context-mode) | Context Mode에서 분리한 검색 의존성과 로컬 어댑터 |
+| [opencode](opencode) | OpenCode 1.x 및 2.x용 EXO 설정 예제 |
+| [cluster.py](cluster.py) | Mac A가 B와 C 사이를 연결하는 3노드 실행기 |
+| [tests](tests) | 오프라인 회귀 테스트와 선택적 로컬 서버 검증 |
 
-## One request, five devices
+## 준비
 
-| Stage | Hardware | Layers | Work |
-|---|---|---|---|
-| GPU 0 | RTX 5060 Ti 16 GB | 0–19 | Coordinator, first stage and output head |
-| GPU 1 | RTX 5060 Ti 16 GB | 20–26 | CUDA worker |
-| Mac A | M4 Mac mini 16 GB | 27–30 | Metal worker and monitor host |
-| Mac C | M4 Mac mini 16 GB | 31–34 | Metal worker |
-| Mac B | M4 Mac mini 16 GB | 35–42 | Returns hidden states to GPU 0 |
+이 프로젝트는 기존 EXO/MLX 실행 환경에 적용하는 소스 패키지다. 모델 가중치, 파이썬 배포본, 컴파일된 바이너리, SSH 키, 실제 IP와 대화 데이터를 포함하지 않는다. 세 노드 모두 같은 소스와 모델을 준비한다.
 
-The GPUs share a 32 GB Windows host running WSL2. Each Mac has 16 GB unified memory. The reference setup streams routed Expert weights from local SSDs. Rust manages I/O, caching and row scheduling. [DwarfStar (ds4)](https://github.com/antirez/ds4/tree/2c2efbae63e174619c8a5122666f075d78992153) runs the distributed engine with CUDA and Metal patches. The [Strata experiments](docs/strata.md) are optional.
+테스트 환경은 macOS Apple Silicon, Python 3.13, MLX 0.31.2, mlx-lm 0.31.3, Transformers 5.3.0이다. EXO의 Python 의존성, 네이티브 exo_pyo3_bindings, 대시보드, Rust/Cargo가 필요하다. FTS5 경로는 Node.js 24.15 이상에서 검증했다. 소스 기준은 [EXO v1.0.71](https://github.com/exo-explore/exo/tree/v1.0.71)이다.
 
-## Five-device results
-
-The earlier baseline and final run used the same ordered prompts and model, one request at a time, temperature zero and thinking off. The final run enabled direct SSD reads into pinned buffers on GPU 0 and shared gate/up input loads in Mac B's six-expert kernel. Speculative verification was disabled.
-
-| Coding task | Input | Output | Baseline tok/s | Final tok/s |
-|---|---:|---:|---:|---:|
-| Binary search | 66 | 68 | 2.230 | 2.388 |
-| Run-length encoding | 56 | 88 | 2.380 | 2.497 |
-| Stable deduplication | 50 | 44 | 2.274 | 2.386 |
-| Implement the profiler's `summarize` function | 176 | 232 | 2.214 | 2.352 |
-| **Total** | **348** | **432** | **2.2548** | **2.3893** |
-
-| Metric | Baseline | Final |
-|---|---:|---:|
-| Server decode time | 191.594 s | 180.807 s |
-| Mean time to first text | 22.53 s | 22.36 s |
-| Total client time including prefill | 296.92 s | 284.56 s |
-| GPU 0 mean time per token including output | 186.17 ms | 159.22 ms |
-| Mac B mean time per token | 114.99 ms | 114.81 ms |
-
-Throughput is total output tokens divided by total server decode time. GPU 0 accounted for most of the observed improvement. Mac B's mean time barely changed. Both options were enabled together, with one run per configuration. The timing was collected before removing an unused prediction experiment.
-
-The final answers passed 300 Python cases, six profiler unit tests, five saved-log comparisons and 15 function contract checks. This small sample does not establish general coding accuracy or raw token-ID and logits equivalence. **500,000 tokens was a configured context limit.** The longest measured input here was 176 tokens. Long-context recall and concurrent serving remain unverified.
-
-## Build and test
-
-Use a fresh checkout on each machine. You need Git, Bash, patch, tar, Make and Rust 1.89 or newer. The Rust workspace has no external crate dependencies. Python 3.10+ runs the development tests. Supply your own compatible Flash Q4 GGUF, local SSD storage and private network. The lab GGUF was about 153 GiB. Allow additional space for builds and optional snapshots. No weights, private host configuration or raw benchmark logs are included.
+1. 기존 실행 환경의 Python을 `native/py/bin/python3.13`에 두고 Python 의존성을 `native/lm`, `native/early`, `native/base`에서 읽을 수 있도록 한다. 기존 환경을 연결할 때는 개별 폴더를 연결하고 실행 중인 EXO 소스와 빌드 출력은 분리한다.
+2. [Cascade 3 4bit](https://huggingface.co/mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit) 가중치를 각 노드의 `~/.exo/models/mlx-community--Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit`에 준비한다.
+3. 각 노드의 저장소 루트에서 아래 명령을 실행한다. 준비 스크립트는 대상 원본을 검증하고 새 디렉터리만 생성한다.
 
 ```sh
-git clone https://github.com/zongseung/Rhino.git
-cd Rhino
-cargo test --workspace --release --locked --offline
-cargo build --workspace --release --locked --offline
-git clone https://github.com/antirez/ds4.git ../ds4
+git clone --depth 1 --branch v1.0.71 https://github.com/exo-explore/exo.git ../exo-1.0.71
+python3 scripts/prepare.py ../exo-1.0.71
+./scripts/build.sh
+(cd token-budget && cargo test --locked)
+./scripts/test.sh
 ```
 
-The [preparation script](scripts/prepare.sh) extracts the pinned ds4 commit from that clone. Use Cargo's default target directory. It refuses to overwrite a prepared tree. Use a new checkout when upgrading.
+## 세 노드 연결
 
-**On each Apple Silicon Mac** with Xcode command line tools and Metal, run the following from the repository root.
+각 노드의 홈 디렉터리에 `Nemotron-agent`를 둔다. 세 노드에서 같은 고유 클러스터 식별자를 한 줄로 적은 `namespace` 파일을 준비한다. A에서 `ssh.conf.example`을 `ssh.conf`로 복사한 뒤 B와 C의 실제 주소와 사용자, A의 각 링크에 대응하는 BindAddress를 지정한다. SSH 호스트 키와 비대화형 접속은 미리 확인한다. 이 실행기는 전용 링크 두 개와 SSH 포트 포워딩을 전제로 한다.
 
 ```sh
-./scripts/prepare.sh metal ../ds4
-make -C target/ds4-metal -j2 ds4 ds4-server
+python3 cluster.py --start
+python3 cluster.py
+./scripts/cache-check.command
 ```
 
-**On the Linux or WSL2 CUDA host** install a compatible NVIDIA driver, CUDA toolkit, GNU Make and a C++17 compiler. Use the actual toolkit path. The example targets RTX 5060 Ti GPUs.
+실행기는 B → A → C 순으로 52개 레이어를 나눠 처리한다. 시작 시 여유 메모리에 따라 분배가 달라진다. `--preview`는 실행 중인 API에서 현재 여유 메모리로 새 배치안을 계산한다. 이미 로딩된 모델의 실제 분배는 `/state`에서 확인한다.
 
-```sh
-export CUDA_HOME=/usr/local/cuda
-export PATH="$CUDA_HOME/bin:$PATH"
-./scripts/prepare.sh cuda ../ds4
-make -C target/ds4-cuda -j2 CUDA_ARCH=sm_120 ds4 ds4-server
-```
+API는 52425번 포트에 바인딩된다. 신뢰하는 사설망으로 접근을 제한한다. 설정 예제의 local 값은 클라이언트 자리표시자이며 서버 접근을 보호하지 않는다. 공개 인터넷에 그대로 노출하지 않는다.
 
-## Start the pipeline
+## OpenCode
 
-The [stage launcher](scripts/run-stage.sh) runs one foreground process. It assumes private, directly reachable addresses. Set `MODEL` to an absolute local GGUF path, `COORD` to the CUDA host's private address and `LOCAL` to each worker's private address. Keep the same context on every stage. The launcher starts with an 8,192-token context and a 1 GB Expert cache target per process. These smoke-test settings differ from the measured profile.
+설치된 버전에 맞게 [1.x 설정](opencode/exo-code.v1.json) 또는 [2.x 설정](opencode/exo-code.v2.json)의 EXO 공급자와 exo-code 에이전트를 기존 설정에 병합한다. 다른 장치에서는 baseURL의 루프백 주소를 사설 서버 주소로 바꾼다. 도구 검색은 허용하고 셸은 승인 요청으로 설정한다. 컨텍스트는 1,048,576토큰, 일반 입력 상한은 131,072토큰이다. 최대 컨텍스트 값이 가득 찬 상태의 메모리 적합성을 보장하지 않는다.
 
-Run each line in its own configured shell on the named machine. Append `--dry-run` to inspect the arguments before loading weights.
+## 실측 및 확인
 
-```sh
-# WSL2, first terminal
-RIHNO_TUNED=1 ./scripts/run-stage.sh gpu0
-# WSL2, second terminal
-./scripts/run-stage.sh gpu1
-# Mac A
-./scripts/run-stage.sh mac-a
-# Mac C
-./scripts/run-stage.sh mac-c
-# Mac B
-RIHNO_TUNED=1 ./scripts/run-stage.sh mac-b
-```
+[합성 입력 실측](docs/cache-results.json)은 16GB Mac mini 세 대에서 조건당 한 번씩 기록했다. 2,951토큰 중 질문의 숫자만 바꾼 경우 2,816토큰을 재사용했고 첫 응답은 6.854초에서 1.174초로 줄었다. 같은 입력을 반복하면 0.457초였다. 입력 앞부분을 바꾸거나 캐시가 비어 있으면 여전히 약 7초가 걸렸다. 실제 프로젝트의 도구 실행과 답변 생성은 별도다.
 
-Wait for `complete route ready` ending in `local output`. On the coordinator, check both model discovery and a short generation.
+`python3 tests/probe_cache.py`는 로컬 서버에 합성 요청 7건을 보낸다. `python3 tests/verify_output.py`는 서로 다른 답을 요구하는 요청 3건으로 복원 결과를 확인한다. 두 테스트 모두 유휴 상태를 점검하지만 기존 캐시가 교체될 수 있다. 읽기 전용 확인에는 `scripts/cache-check.command`를 사용한다.
 
-```sh
-curl -fsS http://127.0.0.1:8080/v1/models
-curl -fsS http://127.0.0.1:8080/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"deepseek-v4-flash","messages":[{"role":"user","content":"Return only the answer: 2+2="}],"temperature":0,"max_tokens":16,"think":false}'
-```
-
-See [operations](docs/operations.md) for ports, host setup, updates and rollback. See the [pipeline guide](docs/pipeline.md) for memory budgets and the measured configuration.
-
-## Install the monitor
-
-Run the dashboard on Mac A with Python 3.9+ and curl. Set up the three SSH aliases in the [monitor guide](monitor/README.md) first. This command installs only the dashboard and its read-only collector.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/zongseung/Rhino/main/monitor/install.sh -o rhino-install.sh
-sh rhino-install.sh
-"$HOME/.local/bin/rhino-monitor" --live
-```
-
-Open [the local dashboard](http://127.0.0.1:8787/). The optional [NGINX and Redis gateway](gateway/README.md) adds expiring API sessions. Keep the API, monitor and gateway on loopback. Only trusted clients should share a model process and prefix snapshots.
-
-## Development
-
-- [Rust I/O](io/src) and [routed Expert staging](docs/expert-staging.md)
-- [Prefix reuse, prefill and profiling](docs/prefill.md)
-- [Experimental greedy verification](docs/verification.md)
-- [Strata compatibility](docs/strata.md) and [stage comparisons](docs/strata-stages.md)
-
-Include hardware, revisions, layer ranges, cache budgets, input and output lengths and repetitions with performance reports. Remove prompts, hostnames, addresses, credentials and model data before sharing.
-
-## Attribution
-
-Upstream code retains the [ds4 MIT notice](third_party/ds4-LICENSE) and the [Strata MIT notice](third_party/strata/LICENSE). See the monitor guide for design and font notices. No separate license has been selected for original Rhino code. Obtain model weights and their terms from the provider.
+[출처 및 라이선스](THIRD_PARTY.md)

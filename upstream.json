@@ -1,0 +1,18 @@
+{
+  "tag": "v1.0.71",
+  "files": {
+    "src/exo/api/generation_limits.py": null,
+    "src/exo/api/keepalive.py": "55b796bf956b70185438b4402b497729d78eeadf8315087f610549b2fc6264ed",
+    "src/exo/api/main.py": "9cceaef0e07215b4e1f7aa4ae5b131abbc120c6471c1b831b7eb92d58ea40c85",
+    "src/exo/api/tool_budget.py": null,
+    "src/exo/shared/apply.py": "84126684f1a7395278375dc54ef4456c3456ea2a8667c7facb624345c50d8696",
+    "src/exo/worker/engines/mlx/cache.py": "8f8b99a86de1581ca5c6d5a142e37f9bf5db6459f28aa5176f37fa66e104a51d",
+    "src/exo/worker/engines/mlx/generator/generate.py": "c8913f91b56d46813b82751cfa546cf484236ccdb130abe215ec3852465dbcb0",
+    "src/exo/worker/engines/mlx/utils_mlx.py": "54870c227f72e4c685985c56cc5fba6097a026753055668e8f41d008d7fe7a21",
+    "src/exo/worker/engines/mlx/vision.py": "fd1d03d4fa9b4b7bbe112cc9be4fea7b2f215689308af7c5575f962338953bfd",
+    "src/exo/worker/main.py": "da2d0caf22dfcf4b51b4ecf5ad25293f562ae263c8cc5d6818ae3026d67a06f7",
+    "src/exo/worker/runner/llm_inference/batch_generator.py": "fcf77277d9b8453e03ac598e6f482e2a186c08fe13ad0381d9eaf3b446c4fba8",
+    "src/exo/worker/runner/llm_inference/runner.py": "ee3dfdee23c88f0dff5a6a09f6c5c845764605db48a3b53bc9f77182f4ed284b",
+    "src/exo/worker/runner/runner_supervisor.py": "050a01868389a47ae93f78723ee80192e57a6624ab0d78451ca0031e74ad885e"
+  }
+}

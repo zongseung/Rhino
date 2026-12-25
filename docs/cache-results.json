@@ -1,0 +1,132 @@
+{
+  "before": [
+    {
+      "case": "initial",
+      "input": 2951,
+      "cached": 0,
+      "first": 6.963,
+      "total": 7.031,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "identical",
+      "input": 2951,
+      "cached": 2949,
+      "first": 0.462,
+      "total": 0.494,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "question_change",
+      "input": 2951,
+      "cached": 0,
+      "first": 6.854,
+      "total": 6.943,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "late_change",
+      "input": 2951,
+      "cached": 0,
+      "first": 6.888,
+      "total": 6.96,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "early_change",
+      "input": 2951,
+      "cached": 0,
+      "first": 6.876,
+      "total": 6.958,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "longer",
+      "input": 2981,
+      "cached": 0,
+      "first": 7.043,
+      "total": 7.111,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "longer_question_change",
+      "input": 2981,
+      "cached": 2944,
+      "first": 0.751,
+      "total": 0.818,
+      "finish": "stop",
+      "ok": true
+    }
+  ],
+  "after": [
+    {
+      "case": "initial",
+      "input": 2951,
+      "cached": 0,
+      "first": 7.086,
+      "total": 7.116,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "identical",
+      "input": 2951,
+      "cached": 2949,
+      "first": 0.457,
+      "total": 0.487,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "question_change",
+      "input": 2951,
+      "cached": 2816,
+      "first": 1.174,
+      "total": 1.249,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "late_change",
+      "input": 2951,
+      "cached": 1408,
+      "first": 4.03,
+      "total": 4.102,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "early_change",
+      "input": 2951,
+      "cached": 0,
+      "first": 6.905,
+      "total": 6.979,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "longer",
+      "input": 2981,
+      "cached": 0,
+      "first": 7.171,
+      "total": 7.24,
+      "finish": "stop",
+      "ok": true
+    },
+    {
+      "case": "longer_question_change",
+      "input": 2981,
+      "cached": 2944,
+      "first": 0.782,
+      "total": 0.853,
+      "finish": "stop",
+      "ok": true
+    }
+  ]
+}

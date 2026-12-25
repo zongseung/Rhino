@@ -1,0 +1,12 @@
+Host B
+ HostName 192.0.2.2
+ User replace_me
+ BindAddress 192.0.2.1
+Host C
+ HostName 192.0.2.6
+ User replace_me
+ BindAddress 192.0.2.5
+Host B C
+ StrictHostKeyChecking yes
+ BatchMode yes
+ ConnectTimeout 6

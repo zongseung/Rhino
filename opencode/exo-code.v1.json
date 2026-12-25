@@ -1,0 +1,59 @@
+{
+  "agent": {
+    "exo-code": {
+      "description": "EXO Cascade 3 코딩",
+      "mode": "primary",
+      "model": "exo/cascade-3",
+      "permission": {
+        "bash": "ask",
+        "glob": "allow",
+        "grep": "allow"
+      },
+      "prompt": "Use glob to search paths in the current workspace and grep to search file contents. Glob returns files. To locate a named folder, first glob for files inside it with the pattern **/<folder-name>/**/* and infer the folder path from the matches. Use the tool's default workspace unless you have evidence for a specific subdirectory. If a search returns no useful results, change the pattern once before reporting what you found. Ask for approval when a shell command is necessary. Use the supplied project instructions. Reuse prior results unless the file changed or a missing section is needed. Load skills only for relevant tasks. Apply earlier skill instructions only while continuing that task. Answer the latest question directly."
+    }
+  },
+  "provider": {
+    "exo": {
+      "models": {
+        "cascade-3": {
+          "family": "nemotron-cascade-3",
+          "id": "mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+          "limit": {
+            "context": 1048576,
+            "input": 131072,
+            "output": 8192
+          },
+          "name": "Cascade 3 30B A3B 4bit",
+          "options": {
+            "enable_thinking": true
+          },
+          "release_date": "2026-12-18",
+          "tool_call": true
+        },
+        "cascade-3-chat": {
+          "family": "nemotron-cascade-3-quick",
+          "id": "mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+          "limit": {
+            "context": 1048576,
+            "input": 131072,
+            "output": 8192
+          },
+          "name": "Cascade 3 · 빠른 대화",
+          "options": {
+            "enable_thinking": false,
+            "reasoningEffort": "none"
+          },
+          "release_date": "2026-12-18",
+          "tool_call": false
+        }
+      },
+      "name": "Nemotron-agent · EXO",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "apiKey": "local",
+        "baseURL": "http://127.0.0.1:52425/v1",
+        "timeout": 600000
+      }
+    }
+  }
+}

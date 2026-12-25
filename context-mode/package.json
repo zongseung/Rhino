@@ -1,0 +1,11 @@
+{
+  "name": "context-mode",
+  "type": "module",
+  "author": "Mert Koseoglu",
+  "license": "Elastic-2.0",
+  "version": "2.2.24",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "private": true
+}

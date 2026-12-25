@@ -1,0 +1,1 @@
+OpenAI Codex, https://github.com/openai/codex/tree/f8cc658d4616a071489aa0d2d67a04b57cb20412/codex-rs/utils/string/src, unmodified truncate.rs. The test module was relocated and uses the standard assertion macro.

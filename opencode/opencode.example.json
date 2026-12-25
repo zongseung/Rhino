@@ -1,0 +1,82 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "exo/cascade-3",
+  "small_model": "exo/cascade-3",
+  "enabled_providers": [
+    "exo"
+  ],
+  "share": "disabled",
+  "permission": {
+    "*": "deny",
+    "read": "allow"
+  },
+  "provider": {
+    "exo": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "EXO Local",
+      "options": {
+        "baseURL": "http://127.0.0.1:52425/v1",
+        "apiKey": "local",
+        "timeout": 600000
+      },
+      "models": {
+        "cascade-3": {
+          "id": "mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+          "name": "Cascade 3 30B A3B 4bit",
+          "limit": {
+            "context": 1048576,
+            "output": 8192,
+            "input": 131072
+          },
+          "tool_call": true,
+          "options": {
+            "enable_thinking": true
+          },
+          "release_date": "2026-12-18",
+          "family": "nemotron-cascade-3"
+        },
+        "cascade-3-chat": {
+          "id": "mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+          "name": "Cascade 3 · 빠른 대화",
+          "limit": {
+            "context": 1048576,
+            "output": 8192,
+            "input": 131072
+          },
+          "tool_call": false,
+          "options": {
+            "reasoningEffort": "none",
+            "enable_thinking": false
+          },
+          "release_date": "2026-12-18",
+          "family": "nemotron-cascade-3-quick"
+        }
+      }
+    }
+  },
+  "compaction": {
+    "auto": true
+  },
+  "agent": {
+    "exo-chat": {
+      "description": "짧은 질문에 도구 없이 바로 답하는 EXO 대화",
+      "mode": "primary",
+      "model": "exo/cascade-3-chat",
+      "prompt": "Respond to the user directly and concisely in their language. Use the supplied conversation only. If project files are needed, ask for the relevant excerpt.",
+      "permission": {
+        "*": "deny"
+      }
+    },
+    "exo-code": {
+      "description": "EXO Cascade 3 코딩",
+      "mode": "primary",
+      "model": "exo/cascade-3",
+      "prompt": "Use glob to search paths in the current workspace and grep to search file contents. Glob returns files. To locate a named folder, first glob for files inside it with the pattern **/<folder-name>/**/* and infer the folder path from the matches. Use the tool's default workspace unless you have evidence for a specific subdirectory. If a search returns no useful results, change the pattern once before reporting what you found. Ask for approval when a shell command is necessary. Use the supplied project instructions. Reuse prior results unless the file changed or a missing section is needed. Load skills only for relevant tasks. Apply earlier skill instructions only while continuing that task. Answer the latest question directly.",
+      "permission": {
+        "glob": "allow",
+        "grep": "allow",
+        "bash": "ask"
+      }
+    }
+  }
+}
