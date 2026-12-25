@@ -31,6 +31,7 @@ from exo.shared.types.events import (
     NodeDownloadProgress,
     NodeGatheredInfo,
     TaskCreated,
+    TaskDeleted,
     TaskStatusUpdated,
     TopologyEdgeCreated,
     TopologyEdgeDeleted,
@@ -45,6 +46,7 @@ from exo.shared.types.tasks import (
     LoadModel,
     Shutdown,
     Task,
+    TaskId,
     TaskStatus,
     TextGeneration,
 )
@@ -52,7 +54,7 @@ from exo.shared.types.text_generation import Base64Image, Base64ImageHash
 from exo.shared.types.topology import Connection, SocketConnection
 from exo.shared.types.worker.downloads import DownloadCompleted
 from exo.shared.types.worker.instances import InstanceId
-from exo.shared.types.worker.runners import RunnerId
+from exo.shared.types.worker.runners import RunnerId, RunnerReady, RunnerRunning
 from exo.utils.channels import Receiver, Sender, channel
 from exo.utils.info_gatherer.info_gatherer import GatheredInfo, InfoGatherer
 from exo.utils.info_gatherer.net_profile import check_reachable
@@ -84,6 +86,7 @@ class Worker:
 
         self.state: State = State()
         self.runners: dict[RunnerId, RunnerSupervisor] = {}
+        self._cancelled_when_ready: set[TaskId] = set()
         self._tg: TaskGroup = TaskGroup()
 
         self._system_id = SystemId()
@@ -137,8 +140,25 @@ class Worker:
         with self.event_receiver as events:
             async for event in events:
                 # 2. for each event, apply it to the state
+                previous = self.state
                 self.state = apply(self.state, event=event)
                 event = event.event
+
+                if (
+                    isinstance(event, TaskStatusUpdated)
+                    and event.task_status == TaskStatus.Cancelled
+                    and (target := previous.tasks.get(event.task_id)) is not None
+                    and target.task_status != TaskStatus.Cancelled
+                    and (instance := previous.instances.get(target.instance_id))
+                    and all(
+                        isinstance(previous.runners.get(r), (RunnerReady, RunnerRunning))
+                        for r in instance.shard_assignments.runner_to_shard
+                    )
+                ):
+                    # Decided from the shared event order, so every rank agrees.
+                    self._cancelled_when_ready.add(event.task_id)
+                elif isinstance(event, TaskDeleted):
+                    self._cancelled_when_ready.discard(event.task_id)
 
                 if isinstance(event, InstanceDeleted):
                     self._instance_backoff.reset(event.instance_id)
@@ -296,8 +316,12 @@ class Worker:
                         and target.task_status == TaskStatus.Cancelled
                         and cancelled_task_id not in runner.in_progress
                         and cancelled_task_id not in runner.completed
+                        and cancelled_task_id in self._cancelled_when_ready
+                        and isinstance(runner.status, (RunnerReady, RunnerRunning))
                     ):
                         # A rank that saw the cancellation before dispatch must still meet its peers.
+                        # Before every rank was ready, no peer can have started it, and a loading
+                        # runner crashes on it.
                         await runner.start_task(target, wait_for_ack=False)
                     await self.event_sender.send(
                         TaskStatusUpdated(

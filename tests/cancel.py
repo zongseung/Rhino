@@ -1,6 +1,8 @@
 """Focused regression checks for the cascade cancellation path."""
 
 import asyncio
+import os
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import anyio
@@ -10,12 +12,15 @@ from exo.api.generation_limits import RepetitionGuard
 from exo.api.main import API, TextGenerationResponse
 from exo.shared.types.chunks import ErrorChunk, TokenChunk
 from exo.shared.types.commands import TaskCancelled, TaskFinished
-from exo.shared.types.common import CommandId, ModelId, SystemId
+from exo.shared.types.common import CommandId, ModelId, NodeId, SystemId
+from exo.shared.types.events import IndexedEvent, RunnerStatusUpdated, TaskStatusUpdated
 from exo.shared.types.state import State
-from exo.shared.types.tasks import TaskStatus, TextGeneration
+from exo.shared.types.tasks import CancelTask, TaskStatus, TextGeneration
 from exo.shared.types.text_generation import TextGenerationTaskParams
 from exo.shared.types.worker.instances import InstanceId
+from exo.shared.types.worker.runners import RunnerId, RunnerLoading, RunnerReady
 from exo.utils.channels import channel
+from exo.worker.main import Worker
 from exo.worker.runner.llm_inference.batch_generator import Cancelled, SequentialGenerator
 
 
@@ -45,6 +50,38 @@ def test_repetition_guard():
     guard = RepetitionGuard()
     assert not any(guard.push(token_id) for token_id in [7] * 255 + [8] + [7] * 255)
     assert guard.push(7) == 1
+
+
+async def test_cancel_before_dispatch(peer_status, forced):
+    """A cancelled task reaches the runner only if every rank was ready when it was cancelled."""
+    iid, local, peer = InstanceId(), RunnerId(), RunnerId()
+    task = TextGeneration(
+        command_id=CommandId(), instance_id=iid, task_status=TaskStatus.Pending,
+        task_params=TextGenerationTaskParams(model=ModelId('test'), input=[]),
+    )
+    send, receive = channel()
+    worker = Worker(NodeId(), event_receiver=receive, event_sender=AsyncMock(),
+                    command_sender=AsyncMock(), download_command_sender=AsyncMock(), api_port=1)
+    worker.state = State.model_construct(
+        tasks={task.task_id: task}, runners={local: RunnerReady(), peer: peer_status},
+        instances={iid: SimpleNamespace(shard_assignments=SimpleNamespace(runner_to_shard={local: 0, peer: 0}))},
+        last_event_applied_idx=-1,
+    )
+    runner = worker.runners[local] = AsyncMock(status=RunnerReady(), in_progress={}, completed=set())
+    cancel = CancelTask(instance_id=iid, cancelled_task_id=task.task_id, runner_id=local)
+    # The peer becomes ready before this rank acts: the answer must not change.
+    for idx, event in enumerate((
+        TaskStatusUpdated(task_id=task.task_id, task_status=TaskStatus.Cancelled),
+        RunnerStatusUpdated(runner_id=peer, runner_status=RunnerReady()),
+    )):
+        await send.send(IndexedEvent(idx=idx, event=event))
+    send.close()
+    await worker._event_applier()
+    with patch('exo.worker.main.plan', side_effect=[cancel] + [None] * 99), \
+            patch.dict(os.environ, EXO_NO_BATCH='1'), anyio.move_on_after(0.3):
+        await worker.plan_step()
+    runner.cancel_task.assert_awaited_once_with(task.task_id)
+    assert runner.start_task.await_count == forced
 
 
 async def test_election_pause(complete, new_master):
@@ -194,8 +231,10 @@ if __name__ == '__main__':
     test_queued_cancel()
     test_repetition_guard()
     anyio.run(test_response_lifecycle)
+    anyio.run(test_cancel_before_dispatch, RunnerReady(), 1)
+    anyio.run(test_cancel_before_dispatch, RunnerLoading(layers_loaded=0, total_layers=1), 0)
     for complete in (False, True):
         for new_master in (False, True):
             anyio.run(test_election_pause, complete, new_master)
     print('Early disconnect, terminal response finalization, cancelled queue cleanup,')
-    print('repetition limit, and delivery after an election pause passed')
+    print('cancellation while loading, repetition limit, and delivery after an election pause passed')
