@@ -24,6 +24,7 @@
       "system": "Use glob to search paths in the current workspace and grep to search file contents. Glob returns files. To locate a named folder, first glob for files inside it with the pattern **/<folder-name>/**/* and infer the folder path from the matches. Use the tool's default workspace unless you have evidence for a specific subdirectory. If a search returns no useful results, change the pattern once before reporting what you found. Ask for approval when a shell command is necessary. Use the supplied project instructions. Reuse prior results unless the file changed or a missing section is needed. Load skills only for relevant tasks. Apply earlier skill instructions only while continuing that task. Answer the latest question directly."
     }
   },
+  "default_agent": "exo-code",
   "providers": {
     "exo": {
       "models": {
