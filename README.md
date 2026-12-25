@@ -19,6 +19,8 @@ Docker와 Rust가 필요 없다. A의 저장소 루트에서 A의 사설망 주�
 
 그다음 맥북 OpenCode 설정에서 EXO 공급자의 baseURL을 `http://YOUR-PRIVATE-A-ADDRESS:8787/v1`로 바꾼다. 52425로 직접 연결하면 도구 결과를 줄이지 않고 동시 요청도 제한하지 않는다.
 
+같은 설정 파일의 `agent`에 `"title": {"disable": true}`도 추가한다. 게이트웨이는 한 번에 한 건만 생성하므로, 자동 제목 생성을 켜 두면 새 대화의 첫 답변이 제목이 완성될 때까지 기다린다. [opencode](opencode)의 예제에는 이미 적용되어 있다.
+
 | 명령 | 동작 |
 |---|---|
 | `./scripts/macmini.sh start` | 최신 버전을 받아 다시 시작. 주소는 처음 지정한 값을 쓴다. |

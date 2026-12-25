@@ -20,6 +20,7 @@ case "${version#v}" in
     2.*) v=v2; flags=(--standalone) ;;
     *) echo "Unsupported OpenCode version: $version" >&2; exit 1 ;;
 esac
-curl --noproxy '*' -fsS --max-time 10 http://127.0.0.1:8787/v1/models | grep -qi 'Nemotron-Labs-Cascade-3'
+curl --noproxy '*' -fsS --max-time 10 http://127.0.0.1:8787/v1/models | grep -qi 'Nemotron-Labs-Cascade-3' ||
+    { echo 'The gateway on port 8787 did not list Cascade 3. Run scripts/macbook.sh check.' >&2; exit 1; }
 export OPENCODE_CONFIG="$root/opencode/exo-code.$v.json"
 exec "$cli" "${flags[@]}" "$@"

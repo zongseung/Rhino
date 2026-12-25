@@ -77,6 +77,9 @@
         "grep": "allow",
         "bash": "ask"
       }
+    },
+    "title": {
+      "disable": true
     }
   }
 }

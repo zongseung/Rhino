@@ -46,8 +46,9 @@ esac
 if [[ -n ${2:-} ]]; then
     # The gateway has no login, so listen on one private address and never on all of them.
     python3 -c 'import ipaddress as i, sys
-a = i.IPv4Address(sys.argv[1])
-sys.exit(not (a in i.ip_network("100.64.0.0/10") or a.is_private and not a.is_unspecified))' "$2" 2>/dev/null ||
+try: a = i.IPv4Address(sys.argv[1])
+except ValueError: sys.exit(1)
+sys.exit(not (a in i.ip_network("100.64.0.0/10") or a.is_private and not a.is_unspecified))' "$2" ||
         { echo "Not a private IPv4 address: $2" >&2; exit 2; }
     echo "$2" > .cache/gateway-host
 fi
@@ -61,6 +62,11 @@ done
 (cd "$tmp" && shasum -a 256 -c "$name.sha256")
 chmod 755 "$tmp/$name"
 stop
+# Otherwise check would get its answer from the other program and report success.
+if curl --noproxy '*' -s --max-time 2 -o /dev/null "http://$(<.cache/gateway-host):8787/"; then
+    echo 'Another program already answers on port 8787. Find it with: lsof -nP -iTCP:8787' >&2
+    exit 1
+fi
 mv "$tmp/$name" "$binary"
 BIND=$(<.cache/gateway-host):8787 EXO_ORIGIN=http://127.0.0.1:52425 \
     TOKENIZER_PATH="$PWD/.cache/tokenizer.json" RAYON_NUM_THREADS=2 \
