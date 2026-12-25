@@ -1,4 +1,4 @@
-# exo-agent
+# exo-custom-agent
 
 Mac mini 세 대에서 EXO v1.0.71과 NVIDIA Nemotron Labs Cascade 3 30B A3B 4bit를 실행하고, Mac mini A의 Rust 게이트웨이로 OpenCode 요청을 받는다. 맥북에서는 코드를 개발하고 OpenCode를 실행한다. 게이트웨이를 바꿔도 추론 노드를 다시 시작할 필요가 없다. 그림도 읽는 Qwen4 35B A3B는 [별도 EXO](#qwen4-시험)로 시험 중이다.
 
@@ -11,7 +11,7 @@ Mac mini A     └→ Rust gateway :8787/v1 → EXO :52425/v1
 
 ## Mac mini A에서 게이트웨이 실행
 
-Docker와 Rust가 필요 없다. A의 저장소 루트에서 A의 사설망 주소를 지정해 실행한다. 스크립트가 GitHub Actions에서 테스트한 [macOS ARM64 실행 파일](https://github.com/zongseung/exo-agent/releases/latest)을 받아 SHA-256을 확인하고, 지정한 주소에서만 요청을 받는다.
+Docker와 Rust가 필요 없다. A의 저장소 루트에서 A의 사설망 주소를 지정해 실행한다. 스크립트가 GitHub Actions에서 테스트한 [macOS ARM64 실행 파일](https://github.com/zongseung/exo-custom-agent/releases/latest)을 받아 SHA-256을 확인하고, 지정한 주소에서만 요청을 받는다.
 
 ```sh
 ./scripts/macmini.sh start YOUR-PRIVATE-A-ADDRESS
@@ -34,13 +34,13 @@ A를 재부팅하면 EXO와 게이트웨이를 다시 시작해야 한다. 오�
 게이트웨이를 개발하거나 A에 설치하지 않을 때 사용한다. Apple Silicon 맥북에 Docker Desktop과 Git이 필요하다. 아래 예시의 주소를 사설망에서 연결 가능한 Mac mini A의 주소로 교체한다. 끝에 /v1을 붙이지 않는다.
 
 ```sh
-git clone https://github.com/zongseung/exo-agent.git
-cd exo-agent
+git clone https://github.com/zongseung/exo-custom-agent.git
+cd exo-custom-agent
 export EXO_ORIGIN=http://YOUR-PRIVATE-EXO-HOST:52425
 ./scripts/macbook.sh start
 ```
 
-기본 실행은 GitHub Actions에서 테스트한 [GHCR 이미지](https://github.com/zongseung/exo-agent/pkgs/container/nemotron-agent)를 받는다. 모델과 MLX는 내려받지 않는다. 공개 모델의 tokenizer.json만 내려받아 SHA-256을 확인하고 읽기 전용으로 연결한다. Docker 포트는 127.0.0.1에만 공개한다. 실제 주소를 저장하려면 저장소 루트에 Git이 무시하는 .env 파일을 만들고 EXO_ORIGIN 값을 기록한다. 터미널에 export한 값은 .env보다 우선한다.
+기본 실행은 GitHub Actions에서 테스트한 [GHCR 이미지](https://github.com/zongseung/exo-custom-agent/pkgs/container/nemotron-agent)를 받는다. 모델과 MLX는 내려받지 않는다. 공개 모델의 tokenizer.json만 내려받아 SHA-256을 확인하고 읽기 전용으로 연결한다. Docker 포트는 127.0.0.1에만 공개한다. 실제 주소를 저장하려면 저장소 루트에 Git이 무시하는 .env 파일을 만들고 EXO_ORIGIN 값을 기록한다. 터미널에 export한 값은 .env보다 우선한다.
 
 | 명령 | 동작 |
 |---|---|
@@ -50,7 +50,7 @@ export EXO_ORIGIN=http://YOUR-PRIVATE-EXO-HOST:52425
 | `./scripts/macbook.sh build` | 맥북의 현재 코드로 개발용 Docker 이미지 빌드 및 실행 |
 | `cargo test --locked --manifest-path backend/Cargo.toml` | 맥북 Rust 단위 테스트 |
 
-OpenCode CLI를 사용하는 경우 작업할 프로젝트 폴더에서 `~/Developer/exo-agent/scripts/opencode-gateway.sh`를 실행한다. 설치 위치가 다르면 경로를 조정한다. 이 명령은 해당 프로세스에만 설정 파일을 지정한다. 데스크톱 앱에서는 기존 EXO 공급자의 baseURL을 `http://127.0.0.1:8787/v1`로 설정한다. 기존에 52425로 직접 연결하던 클라이언트는 주소를 변경하기 전까지 게이트웨이를 거치지 않는다.
+OpenCode CLI를 사용하는 경우 작업할 프로젝트 폴더에서 `~/Developer/exo-custom-agent/scripts/opencode-gateway.sh`를 실행한다. 설치 위치가 다르면 경로를 조정한다. 이 명령은 해당 프로세스에만 설정 파일을 지정한다. 데스크톱 앱에서는 기존 EXO 공급자의 baseURL을 `http://127.0.0.1:8787/v1`로 설정한다. 기존에 52425로 직접 연결하던 클라이언트는 주소를 변경하기 전까지 게이트웨이를 거치지 않는다.
 
 ## 실행 경계
 

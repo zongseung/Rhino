@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 export LC_ALL=C
 usage() { echo 'Usage: scripts/macmini.sh start [private address of this Mac] | check | stop' >&2; exit 2; }
 name=nemotron-agent-macos-arm64
-release=https://github.com/zongseung/exo-agent/releases/latest/download
+release=https://github.com/zongseung/exo-custom-agent/releases/latest/download
 binary=$PWD/.cache/$name
 mkdir -p .cache
 
