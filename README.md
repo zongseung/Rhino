@@ -108,10 +108,11 @@ API는 52425번 포트에 바인딩된다. 신뢰하는 사설망으로 접근�
 
 Qwen4 35B A3B 4bit는 Cascade용 EXO v1.0.71에서 실행되지 않는다. [패치](qwen4/exo.patch)는 EXO의 2026년 11월 6일 커밋에 Qwen4의 모델 이름, mlx-lm 가중치 형식, 생각 강도와 그림 입력을 추가한다. 작은 모델의 계산과 3분할, 실제 그림 가중치는 맥북에서 [mlx-lm의 Qwen4 구현](https://github.com/ml-explore/mlx-lm/pull/2141)과 비교했다. Mac mini 세 대에서 전체 모델을 실행한 기록은 아직 없다.
 
-세 대 모두에 Xcode 명령줄 도구가 필요하다. Cascade 실행기와 달리 A가 B와 C 사이를 중계하지 않으므로 B와 C도 썬더볼트 케이블로 잇고, 각 Mac이 나머지 두 대의 52425번 포트에 접속할 수 있어야 한다. 세 대를 고리로 이으면 Thunderbolt Bridge가 네트워크를 마비시킬 수 있다. 케이블을 꽂기 전에 세 대 모두에서 `sudo networksetup -setnetworkserviceenabled "Thunderbolt Bridge" off`를 실행한다. 가중치는 32GB이며 노드마다 필요한 파일을 받는다. 설치는 `qwen4` 폴더 안에만 하고 Cascade를 바꾸지 않는다.
+세 대 모두에 Xcode 명령줄 도구가 필요하다. Cascade 실행기와 달리 A가 B와 C 사이를 중계하지 않으므로 각 Mac이 나머지 두 대의 52425번 포트에 직접 접속할 수 있어야 한다. B와 C 사이는 썬더볼트 케이블이 가장 빠르고, 없으면 같은 Wi-Fi를 쓴다. 세 대를 고리로 이으면 Thunderbolt Bridge가 네트워크를 마비시킬 수 있다. 케이블을 꽂기 전에 세 대 모두에서 `sudo networksetup -setnetworkserviceenabled "Thunderbolt Bridge" off`를 실행한다. 가중치 32GB는 세 대가 각각 전부 받는다. 설치는 `qwen4` 폴더 안에만 하고 Cascade를 바꾸지 않는다.
 
 ```sh
 ./qwen4/exo.sh setup          # 세 대 모두
+./qwen4/exo.sh fetch          # 세 대 모두. Cascade를 실행한 채로 받을 수 있다
 ./qwen4/exo.sh start NAME     # Cascade를 중지한 뒤 세 대 모두 같은 이름으로
 ./qwen4/exo.sh load           # A에서만
 ```

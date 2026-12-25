@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 commit=a60b95698ca81737d367443674dd5563cbc9559b
 model=mlx-community/Qwen4-35B-A3B-4bit
 api=http://127.0.0.1:52425
-usage() { echo 'Usage: qwen4/exo.sh setup | start NAME (same on all three Macs) | load (on A) | stop' >&2; exit 2; }
+usage() { echo 'Usage: qwen4/exo.sh setup | fetch | start NAME (same on all three Macs) | load (on A) | stop' >&2; exit 2; }
 running() { [[ -f exo.pid ]] && [[ $(ps -p "$(<exo.pid)" -o command=) == *"$PWD/venv/bin/exo "* ]]; }
 
 case "${1:-}" in
@@ -21,11 +21,17 @@ case "${1:-}" in
     git -C src apply ../exo.patch
     "$uv" venv -q --clear --python 3.13 venv
     "$uv" pip install -p venv -r requirements.txt
-    "$uv" pip install -p venv --no-deps ./src/rust/exo_rs -e ./src
+    # Fewer Rust jobs than cores: Cascade may still hold most of the 16 GB.
+    CARGO_BUILD_JOBS=4 "$uv" pip install -p venv --no-deps ./src/rust/exo_rs -e ./src
     mkdir -p home dashboard
     echo 'No dashboard here. Use the API.' > dashboard/index.html
     touch home/.dashboard_opened
-    echo "Ready. Next: stop Cascade on every Mac, then qwen4/exo.sh start NAME"
+    echo "Ready. Next: qwen4/exo.sh fetch"
+    ;;
+  fetch)
+    # EXO accepts a complete folder, so the 32 GB can arrive while Cascade still runs.
+    ./venv/bin/hf download "$model" --local-dir "home/models/${model/\//--}"
+    echo "Downloaded. Next: stop Cascade on every Mac, then qwen4/exo.sh start NAME"
     ;;
   start)
     [[ ${2:-} =~ ^[A-Za-z0-9-]{6,}$ ]] || { echo 'NAME: at least 6 letters, digits or dashes, the same on all three Macs.' >&2; exit 2; }
