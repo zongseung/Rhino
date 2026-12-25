@@ -302,6 +302,29 @@ mod tests {
     }
 
     #[test]
+    fn caps_every_tool_result_without_splitting_characters() {
+        let tok = tokenizer(json!({"[UNK]":0}));
+        let text = "시작 ".to_owned() + &"안녕하세요 👩‍💻 x1.\n".repeat(1800) + "LAST ERROR";
+        for (tool, cap) in [
+            ("bash", 2048),
+            ("shell", 2048),
+            ("read", 2048),
+            ("glob", 1024),
+            ("grep", 1024),
+        ] {
+            assert_eq!(limit(&tok, tool, "short", "").unwrap(), None);
+            let part = limit(&tok, tool, &text, "").unwrap().unwrap();
+            assert!(tok.encode(part.as_str(), false).unwrap().len() <= cap);
+            assert!(part.starts_with("시작 "));
+            assert_eq!(
+                part.ends_with("LAST ERROR"),
+                matches!(tool, "bash" | "shell")
+            );
+        }
+        assert_eq!(limit(&tok, "edit", &text, "").unwrap(), None);
+    }
+
+    #[test]
     fn repeated_tool_results_are_not_tokenized_again() {
         let model = "nemotron-labs-cascade-3-30b-a3b";
         let results = |word: &str| {

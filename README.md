@@ -37,7 +37,6 @@ OpenCode CLI를 사용하는 경우 작업할 프로젝트 폴더에서 `~/Devel
 - [Rust 게이트웨이](backend/src/main.rs)는 GET /healthz, GET /v1/models, POST /v1/chat/completions만 제공한다. 서버 관리 API와 클라이언트 인증 헤더는 전달하지 않는다. 게이트웨이별로 한 번에 생성 한 건만 허용한다. 추가 요청에는 HTTP 429를 반환하고 대기열에 저장하지 않는다. 연결을 닫으면 진행 중인 스트림도 해제한다. 요청 본문은 최대 16 MiB다.
 - [요청 처리](backend/src/policy.rs)는 고유한 도구 이름 정렬, 동일 요청의 긴 스킬 중복 축소, 2,048토큰 요약 상한, Rust BM25 검색과 도구 결과 제한을 담당한다. 셸 출력에는 [Codex의 Rust 함수](token-budget/vendor/codex/ORIGIN)를 재사용한다. [Claude Code의 캐시 문서](https://code.claude.com/docs/en/prompt-caching)는 설계 참고 자료다.
 - [추론 노드](overlay/src/exo/worker/engines/mlx/cache.py)는 모델, 템플릿, KV 캐시와 SSM 상태, 토큰 단위 반복 감지와 취소를 담당한다. 캐시는 검증된 공통 토큰 안에서 지침 끝, 마지막 질문 전, 생성 직전 상태를 우선해 최대 세 지점을 저장한다. 짧은 요청 하나가 긴 캐시를 밀어내는 현상도 완화한다.
-- 기본 추론 모드에서는 토큰 예산 모듈과 Node 검색기를 불러오지 않는다. 기존 어댑터가 필요한 경우에만 별도 트리에서 `scripts/prepare.py --legacy-tools`, `scripts/build.sh`를 사용하고 실행 환경에 NEMOTRON_LEGACY_TOOLS=1을 설정한다. 이전 PyO3와 Context Mode FTS5 경로는 호환용으로 유지한다.
 
 ## 배포
 
@@ -47,10 +46,9 @@ OpenCode CLI를 사용하는 경우 작업할 프로젝트 폴더에서 `~/Devel
 
 | 경로 | 용도 |
 |---|---|
-| [overlay/src/exo](overlay/src/exo) | EXO의 수정 및 신규 Python 파일 13개 |
+| [overlay/src/exo](overlay/src/exo) | EXO의 수정 및 신규 Python 파일 12개 |
 | [upstream.json](upstream.json) | 적용할 EXO 태그와 변경 대상 원본 파일의 SHA-256 |
-| [token-budget](token-budget) | Rust 및 PyO3 기반의 토큰 제한과 검색 |
-| [context-mode](context-mode) | Context Mode에서 분리한 검색 의존성과 로컬 어댑터 |
+| [token-budget](token-budget) | 게이트웨이가 쓰는 Rust 토큰 제한과 검색 |
 | [opencode](opencode) | OpenCode 1.x 및 2.x용 EXO 설정 예제 |
 | [cluster.py](cluster.py) | Mac A가 B와 C 사이를 연결하는 3노드 실행기 |
 | [tests](tests) | 오프라인 회귀 테스트와 선택적 로컬 서버 검증 |
@@ -59,7 +57,7 @@ OpenCode CLI를 사용하는 경우 작업할 프로젝트 폴더에서 `~/Devel
 
 이 프로젝트는 기존 EXO/MLX 실행 환경에 적용하는 소스 패키지다. 모델 가중치, 파이썬 배포본, 컴파일된 바이너리, SSH 키, 실제 IP와 대화 데이터를 포함하지 않는다. 세 노드 모두 같은 소스와 모델을 준비한다.
 
-테스트 환경은 macOS Apple Silicon, Python 3.13, MLX 0.31.2, mlx-lm 0.31.3, Transformers 5.3.0이다. EXO의 Python 의존성, 네이티브 exo_pyo3_bindings, 대시보드가 필요하다. 기본 추론 설치에 Cargo, Node, Docker는 필요하지 않다. 소스 기준은 [EXO v1.0.71](https://github.com/exo-explore/exo/tree/v1.0.71)이다.
+테스트 환경은 macOS Apple Silicon, Python 3.13, MLX 0.31.2, mlx-lm 0.31.3, Transformers 5.3.0이다. EXO의 Python 의존성, 네이티브 exo_pyo3_bindings, 대시보드가 필요하다. 기본 추론 설치에 Cargo와 Docker는 필요하지 않다. 소스 기준은 [EXO v1.0.71](https://github.com/exo-explore/exo/tree/v1.0.71)이다.
 
 1. 기존 실행 환경의 Python을 `native/py/bin/python3.13`에 두고 Python 의존성을 `native/lm`, `native/early`, `native/base`에서 읽을 수 있도록 한다. 기존 환경을 연결할 때는 개별 폴더를 연결하고 실행 중인 EXO 소스와 빌드 출력은 분리한다.
 2. [Cascade 3 4bit](https://huggingface.co/mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit) 가중치를 각 노드의 `~/.exo/models/mlx-community--Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit`에 준비한다.

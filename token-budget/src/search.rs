@@ -224,16 +224,6 @@ impl<'a> Page<'a> {
         self.render_rows(rows)
     }
 
-    pub fn from_rows(&self, ids: Vec<usize>) -> Option<String> {
-        if ids.is_empty()
-            || ids.iter().any(|&i| i >= self.lines.len())
-            || ids.windows(2).any(|w| w[1] <= w[0])
-        {
-            return None;
-        }
-        Some(self.render_rows(ids.into_iter().collect()))
-    }
-
     fn render_rows(&self, rows: BTreeSet<usize>) -> String {
         let mut s = format!(
             "{} [Selected lines only, original line numbers.]",

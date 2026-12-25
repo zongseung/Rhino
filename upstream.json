@@ -4,7 +4,6 @@
     "src/exo/api/generation_limits.py": null,
     "src/exo/api/keepalive.py": "55b796bf956b70185438b4402b497729d78eeadf8315087f610549b2fc6264ed",
     "src/exo/api/main.py": "9cceaef0e07215b4e1f7aa4ae5b131abbc120c6471c1b831b7eb92d58ea40c85",
-    "src/exo/api/tool_budget.py": null,
     "src/exo/shared/apply.py": "84126684f1a7395278375dc54ef4456c3456ea2a8667c7facb624345c50d8696",
     "src/exo/worker/engines/mlx/cache.py": "8f8b99a86de1581ca5c6d5a142e37f9bf5db6459f28aa5176f37fa66e104a51d",
     "src/exo/worker/engines/mlx/generator/generate.py": "c8913f91b56d46813b82751cfa546cf484236ccdb130abe215ec3852465dbcb0",

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def prepare(source: Path, target: Path, legacy: bool = False) -> None:
+def prepare(source: Path, target: Path) -> None:
     manifest = json.loads((ROOT / "upstream.json").read_text())
     if source == target or source in target.parents or target.exists():
         raise SystemExit("Choose a new destination outside the upstream checkout")
@@ -25,19 +25,14 @@ def prepare(source: Path, target: Path, legacy: bool = False) -> None:
             shutil.copytree(source / folder, stage / folder,
                             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.so"))
         for name in manifest["files"]:
-            if not legacy and name == "src/exo/api/tool_budget.py":
-                continue
             shutil.copyfile(ROOT / "overlay" / name, stage / name)
-        if legacy:
-            shutil.copytree(ROOT / "context-mode", stage / "src/exo/api/context_mode")
         stage.rename(target)
-    print(f"Prepared {'legacy' if legacy else 'inference-only'} EXO in {target}")
+    print(f"Prepared EXO in {target}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("upstream", type=Path)
     parser.add_argument("--output", type=Path, default=ROOT / "native/exo-1.0.71")
-    parser.add_argument("--legacy-tools", action="store_true", help="Include the optional PyO3 and Node adapter")
     args = parser.parse_args()
-    prepare(args.upstream.resolve(), args.output.resolve(), args.legacy_tools)
+    prepare(args.upstream.resolve(), args.output.resolve())

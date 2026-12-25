@@ -3,7 +3,6 @@ import base64
 import contextlib
 import hashlib
 import json
-import os
 import random
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Mapping
@@ -964,13 +963,6 @@ class API:
         )
         task_params = task_params.model_copy(update={"model": resolved_model})
 
-        # Direct-OpenCode compatibility is opt-in. The standard engine does not
-        # import the PyO3 adapter, load a second tokenizer or start Node.
-        if os.environ.get("NEMOTRON_LEGACY_TOOLS") == "1":
-            from exo.api.generation_limits import limit_compaction
-            from exo.api.tool_budget import limit_tools
-
-            task_params = await anyio.to_thread.run_sync(limit_tools, limit_compaction(task_params))
         command = await self._send_text_generation_with_images(task_params)
 
         if payload.stream:
