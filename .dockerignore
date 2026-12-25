@@ -1,0 +1,11 @@
+**
+!backend/
+!backend/Cargo.toml
+!backend/Cargo.lock
+!backend/src/
+!backend/src/**
+!token-budget/
+!token-budget/src/
+!token-budget/src/**
+!token-budget/vendor/
+!token-budget/vendor/**

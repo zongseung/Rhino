@@ -1,0 +1,195 @@
+use crate::{codex_truncate, common, search};
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use tokenizers::Tokenizer;
+
+fn limit(
+    tok: &Tokenizer,
+    tool: &str,
+    text: &str,
+    query: &str,
+) -> tokenizers::Result<Option<String>> {
+    let Some(max) = common::budget(tool) else {
+        return Ok(None);
+    };
+    let encoded = tok.encode(text, false)?;
+    if encoded.len() <= max {
+        return Ok(None);
+    }
+    let count = |v: &str| tok.encode(v, false).map(|t| t.len());
+    if tool == "read" && !query.is_empty() {
+        if let Some(page) = search::Page::parse(text) {
+            if let Some((part, _)) = page.select(query, count)? {
+                return Ok(Some(part));
+            }
+        }
+    }
+    let shell = matches!(tool, "bash" | "shell");
+    let mut keep = max - 20;
+    loop {
+        let mut end = encoded.get_offsets()[keep].0.min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let part = if shell {
+            codex_truncate::truncate_middle_with_marker(
+                text,
+                end.max(48),
+                "\n[Middle of command output omitted.]\n",
+            )
+        } else {
+            common::preview(tool, text, end)
+        };
+        let n = count(&part)?;
+        if n <= max {
+            return Ok(Some(part));
+        }
+        if keep == 0 {
+            return Err("Cannot fit tool result".into());
+        }
+        keep = keep.saturating_sub((n - max).max(8));
+    }
+}
+
+fn tool_name(t: &Value) -> &str {
+    t["function"]["name"].as_str().unwrap_or("")
+}
+
+fn sort_tools(input: &mut Value) {
+    if let Some(tools) = input["tools"].as_array_mut() {
+        let mut names = HashSet::new();
+        if tools.iter().all(|t| {
+            t["type"] == "function"
+                && !tool_name(t).is_empty()
+                && names.insert(tool_name(t).to_owned())
+        }) {
+            tools.sort_by(|a, b| tool_name(a).cmp(tool_name(b)));
+        }
+    }
+}
+
+fn cap_summary(input: &mut Value) {
+    let Some(ms) = input["messages"].as_array() else {
+        return;
+    };
+    let mut rev = ms.iter().rev();
+    let Some(mut last) = rev.next() else { return };
+    if last["role"] != "user" {
+        return;
+    }
+    if last["content"]
+        .as_str()
+        .unwrap_or("")
+        .starts_with("The previous response did not fill in the required summary template")
+    {
+        let Some(previous) = rev.next() else { return };
+        last = previous;
+    }
+    let prompt = last["content"].as_str().unwrap_or("");
+    if last["role"] == "user"
+        && ["<template>", "## Objective", "## Next Move", "</template>"]
+            .iter()
+            .all(|s| prompt.contains(*s))
+    {
+        let key = if input.get("max_completion_tokens").is_some() {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        input[key] = input[key].as_u64().unwrap_or(2048).min(2048).into();
+    }
+}
+
+pub fn prepare(input: &mut Value, tok: &Tokenizer) -> tokenizers::Result<()> {
+    if !input["model"]
+        .as_str()
+        .unwrap_or("")
+        .to_lowercase()
+        .contains("nemotron-labs-cascade-3-30b-a3b")
+    {
+        return Ok(());
+    }
+    sort_tools(input);
+    cap_summary(input);
+    let mut query = String::new();
+    let mut calls = HashMap::new();
+    let mut skills = HashMap::<String, usize>::new();
+    for (i, m) in input["messages"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        match m["role"].as_str() {
+            Some("user") => {
+                query.clear();
+                if let Some(text) = m["content"].as_str() {
+                    let mut request = text;
+                    let mut replacement = None;
+                    if let Some((block, rest)) = text.split_once("</skill_content>") {
+                        if block.starts_with("<skill_content ")
+                            && block.len() >= 512
+                            && !block[1..].contains("<skill_content ")
+                        {
+                            request = rest;
+                            if let Some(first) = skills.get(block) {
+                                if let Some((header, _)) = block.split_once('>') {
+                                    replacement=Some(format!("{header}>Use the identical skill instructions in message {first} above.</skill_content>{rest}"));
+                                }
+                            } else {
+                                skills.insert(block.to_owned(), i + 1);
+                            }
+                        }
+                    }
+                    query = request
+                        .split("<file ")
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .chars()
+                        .take(2048)
+                        .collect();
+                    if let Some(new) = replacement {
+                        m["content"] = new.into()
+                    }
+                }
+            }
+            Some("assistant") => {
+                for call in m["tool_calls"].as_array().into_iter().flatten() {
+                    if let Some(id) = call["id"].as_str() {
+                        let tool = tool_name(call);
+                        let raw = &call["function"]["arguments"];
+                        let parsed = raw
+                            .as_str()
+                            .and_then(|s| serde_json::from_str::<Value>(s).ok());
+                        let args = parsed.as_ref().unwrap_or(raw);
+                        let select = tool == "read"
+                            && args.is_object()
+                            && args.get("offset").is_none()
+                            && args.get("limit").is_none();
+                        calls.insert(
+                            id.to_owned(),
+                            (
+                                tool.to_owned(),
+                                if select { query.clone() } else { String::new() },
+                            ),
+                        );
+                    }
+                }
+            }
+            Some("tool") => {
+                let id = m["tool_call_id"].as_str().unwrap_or("");
+                let (tool, intent) = calls.remove(id).unwrap_or_else(|| {
+                    (m["name"].as_str().unwrap_or("").to_owned(), String::new())
+                });
+                if let Some(text) = m["content"].as_str() {
+                    if let Some(part) = limit(tok, &tool, text, &intent)? {
+                        m["content"] = part.into()
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}

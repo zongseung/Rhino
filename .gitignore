@@ -22,3 +22,5 @@ known_hosts
 launch.lock
 bridge.log
 *.session
+.cache/
+tokenizer.json

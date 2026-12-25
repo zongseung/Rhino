@@ -1,0 +1,23 @@
+services:
+  gateway:
+    image: ${NEMOTRON_IMAGE:-ghcr.io/zongseung/nemotron-agent:latest}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      EXO_ORIGIN: ${EXO_ORIGIN:?Set EXO_ORIGIN to the private EXO HTTP origin}
+    volumes:
+      - type: bind
+        source: ${TOKENIZER_FILE:-./.cache/tokenizer.json}
+        target: /config/tokenizer.json
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:8787:8787"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    pids_limit: 64
+    restart: unless-stopped
