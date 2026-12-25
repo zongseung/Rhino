@@ -1,6 +1,6 @@
-# Nemotron-agent
+# exo-agent
 
-Mac mini 세 대에서 EXO v1.0.71과 NVIDIA Nemotron Labs Cascade 3 30B A3B 4bit를 실행하고, Mac mini A의 Rust 게이트웨이로 OpenCode 요청을 받는다. 맥북에서는 코드를 개발하고 OpenCode를 실행한다. 게이트웨이를 바꿔도 추론 노드를 다시 시작할 필요가 없다.
+Mac mini 세 대에서 EXO v1.0.71과 NVIDIA Nemotron Labs Cascade 3 30B A3B 4bit를 실행하고, Mac mini A의 Rust 게이트웨이로 OpenCode 요청을 받는다. 맥북에서는 코드를 개발하고 OpenCode를 실행한다. 게이트웨이를 바꿔도 추론 노드를 다시 시작할 필요가 없다. 그림도 읽는 Qwen4 35B A3B는 [별도 EXO](#qwen4-시험)로 시험 중이다.
 
 ```text
 MacBook     OpenCode
@@ -11,7 +11,7 @@ Mac mini A     └→ Rust gateway :8787/v1 → EXO :52425/v1
 
 ## Mac mini A에서 게이트웨이 실행
 
-Docker와 Rust가 필요 없다. A의 저장소 루트에서 A의 사설망 주소를 지정해 실행한다. 스크립트가 GitHub Actions에서 테스트한 [macOS ARM64 실행 파일](https://github.com/zongseung/Nemotron-agent/releases/latest)을 받아 SHA-256을 확인하고, 지정한 주소에서만 요청을 받는다.
+Docker와 Rust가 필요 없다. A의 저장소 루트에서 A의 사설망 주소를 지정해 실행한다. 스크립트가 GitHub Actions에서 테스트한 [macOS ARM64 실행 파일](https://github.com/zongseung/exo-agent/releases/latest)을 받아 SHA-256을 확인하고, 지정한 주소에서만 요청을 받는다.
 
 ```sh
 ./scripts/macmini.sh start YOUR-PRIVATE-A-ADDRESS
@@ -34,13 +34,13 @@ A를 재부팅하면 EXO와 게이트웨이를 다시 시작해야 한다. 오�
 게이트웨이를 개발하거나 A에 설치하지 않을 때 사용한다. Apple Silicon 맥북에 Docker Desktop과 Git이 필요하다. 아래 예시의 주소를 사설망에서 연결 가능한 Mac mini A의 주소로 교체한다. 끝에 /v1을 붙이지 않는다.
 
 ```sh
-git clone https://github.com/zongseung/Nemotron-agent.git
-cd Nemotron-agent
+git clone https://github.com/zongseung/exo-agent.git
+cd exo-agent
 export EXO_ORIGIN=http://YOUR-PRIVATE-EXO-HOST:52425
 ./scripts/macbook.sh start
 ```
 
-기본 실행은 GitHub Actions에서 테스트한 [GHCR 이미지](https://github.com/zongseung/Nemotron-agent/pkgs/container/nemotron-agent)를 받는다. 모델과 MLX는 내려받지 않는다. 공개 모델의 tokenizer.json만 내려받아 SHA-256을 확인하고 읽기 전용으로 연결한다. Docker 포트는 127.0.0.1에만 공개한다. 실제 주소를 저장하려면 저장소 루트에 Git이 무시하는 .env 파일을 만들고 EXO_ORIGIN 값을 기록한다. 터미널에 export한 값은 .env보다 우선한다.
+기본 실행은 GitHub Actions에서 테스트한 [GHCR 이미지](https://github.com/zongseung/exo-agent/pkgs/container/nemotron-agent)를 받는다. 모델과 MLX는 내려받지 않는다. 공개 모델의 tokenizer.json만 내려받아 SHA-256을 확인하고 읽기 전용으로 연결한다. Docker 포트는 127.0.0.1에만 공개한다. 실제 주소를 저장하려면 저장소 루트에 Git이 무시하는 .env 파일을 만들고 EXO_ORIGIN 값을 기록한다. 터미널에 export한 값은 .env보다 우선한다.
 
 | 명령 | 동작 |
 |---|---|
@@ -50,7 +50,7 @@ export EXO_ORIGIN=http://YOUR-PRIVATE-EXO-HOST:52425
 | `./scripts/macbook.sh build` | 맥북의 현재 코드로 개발용 Docker 이미지 빌드 및 실행 |
 | `cargo test --locked --manifest-path backend/Cargo.toml` | 맥북 Rust 단위 테스트 |
 
-OpenCode CLI를 사용하는 경우 작업할 프로젝트 폴더에서 `~/Developer/Nemotron-agent/scripts/opencode-gateway.sh`를 실행한다. 설치 위치가 다르면 경로를 조정한다. 이 명령은 해당 프로세스에만 설정 파일을 지정한다. 데스크톱 앱에서는 기존 EXO 공급자의 baseURL을 `http://127.0.0.1:8787/v1`로 설정한다. 기존에 52425로 직접 연결하던 클라이언트는 주소를 변경하기 전까지 게이트웨이를 거치지 않는다.
+OpenCode CLI를 사용하는 경우 작업할 프로젝트 폴더에서 `~/Developer/exo-agent/scripts/opencode-gateway.sh`를 실행한다. 설치 위치가 다르면 경로를 조정한다. 이 명령은 해당 프로세스에만 설정 파일을 지정한다. 데스크톱 앱에서는 기존 EXO 공급자의 baseURL을 `http://127.0.0.1:8787/v1`로 설정한다. 기존에 52425로 직접 연결하던 클라이언트는 주소를 변경하기 전까지 게이트웨이를 거치지 않는다.
 
 ## 실행 경계
 
@@ -66,6 +66,7 @@ OpenCode CLI를 사용하는 경우 작업할 프로젝트 폴더에서 `~/Devel
 
 | 경로 | 용도 |
 |---|---|
+| [qwen4](qwen4) | Qwen4용 EXO 패치와 설치 및 실행 스크립트 |
 | [overlay/src/exo](overlay/src/exo) | EXO의 수정 및 신규 Python 파일 12개 |
 | [upstream.json](upstream.json) | 적용할 EXO 태그와 변경 대상 원본 파일의 SHA-256 |
 | [token-budget](token-budget) | 게이트웨이가 쓰는 Rust 토큰 제한과 검색 |
@@ -91,7 +92,7 @@ python3 scripts/prepare.py ../exo-1.0.71
 
 ## 세 노드 연결
 
-각 노드의 홈 디렉터리에 `Nemotron-agent`를 둔다. 세 노드에서 같은 고유 클러스터 식별자를 한 줄로 적은 `namespace` 파일을 준비한다. A에서 `ssh.conf.example`을 `ssh.conf`로 복사한 뒤 B와 C의 실제 주소와 사용자, A의 각 링크에 대응하는 BindAddress를 지정한다. SSH 호스트 키와 비대화형 접속은 미리 확인한다. 이 실행기는 전용 링크 두 개와 SSH 포트 포워딩을 전제로 한다.
+각 노드의 홈 디렉터리에 저장소를 `Nemotron-agent`라는 폴더 이름으로 둔다. 실행기가 이 경로를 사용한다. 세 노드에서 같은 고유 클러스터 식별자를 한 줄로 적은 `namespace` 파일을 준비한다. A에서 `ssh.conf.example`을 `ssh.conf`로 복사한 뒤 B와 C의 실제 주소와 사용자, A의 각 링크에 대응하는 BindAddress를 지정한다. SSH 호스트 키와 비대화형 접속은 미리 확인한다. 이 실행기는 전용 링크 두 개와 SSH 포트 포워딩을 전제로 한다.
 
 ```sh
 python3 cluster.py --start
@@ -102,6 +103,20 @@ python3 cluster.py
 실행기는 B → A → C 순으로 52개 레이어를 나눠 처리한다. 시작 시 여유 메모리에 따라 분배가 달라진다. `--preview`는 실행 중인 API에서 현재 여유 메모리로 새 배치안을 계산한다. 이미 로딩된 모델의 실제 분배는 `/state`에서 확인한다.
 
 API는 52425번 포트에 바인딩된다. 신뢰하는 사설망으로 접근을 제한한다. 설정 예제의 local 값은 클라이언트 자리표시자이며 서버 접근을 보호하지 않는다. 공개 인터넷에 그대로 노출하지 않는다.
+
+## Qwen4 시험
+
+Qwen4 35B A3B 4bit는 Cascade용 EXO v1.0.71에서 실행되지 않는다. [패치](qwen4/exo.patch)는 EXO의 2026년 11월 6일 커밋에 Qwen4의 모델 이름, mlx-lm 가중치 형식, 생각 강도와 그림 입력을 추가한다. 작은 모델의 계산과 3분할, 실제 그림 가중치는 맥북에서 [mlx-lm의 Qwen4 구현](https://github.com/ml-explore/mlx-lm/pull/2141)과 비교했다. Mac mini 세 대에서 전체 모델을 실행한 기록은 아직 없다.
+
+세 대 모두에 Xcode 명령줄 도구가 필요하다. Cascade 실행기와 달리 A가 B와 C 사이를 중계하지 않으므로 B와 C도 썬더볼트 케이블로 잇고, 각 Mac이 나머지 두 대의 52425번 포트에 접속할 수 있어야 한다. 세 대를 고리로 이으면 Thunderbolt Bridge가 네트워크를 마비시킬 수 있다. 케이블을 꽂기 전에 세 대 모두에서 `sudo networksetup -setnetworkserviceenabled "Thunderbolt Bridge" off`를 실행한다. 가중치는 32GB이며 노드마다 필요한 파일을 받는다. 설치는 `qwen4` 폴더 안에만 하고 Cascade를 바꾸지 않는다.
+
+```sh
+./qwen4/exo.sh setup          # 세 대 모두
+./qwen4/exo.sh start NAME     # Cascade를 중지한 뒤 세 대 모두 같은 이름으로
+./qwen4/exo.sh load           # A에서만
+```
+
+Cascade와 같은 52425번 포트를 쓰므로 게이트웨이는 그대로 사용한다. OpenCode 모델 이름만 `mlx-community/Qwen4-35B-A3B-4bit`로 바꾼다. Cascade로 돌아가려면 세 대에서 `./qwen4/exo.sh stop`을 실행하고 A에서 `python3 cluster.py --start`를 실행한다. EXO는 Qwen4의 3차원 그림 위치를 사용하지 않으므로 그림 속 위치를 묻는 답은 부정확할 수 있다.
 
 ## OpenCode
 

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 export LC_ALL=C
 usage() { echo 'Usage: scripts/macmini.sh start [private address of this Mac] | check | stop' >&2; exit 2; }
 name=nemotron-agent-macos-arm64
-release=https://github.com/zongseung/Nemotron-agent/releases/latest/download
+release=https://github.com/zongseung/exo-agent/releases/latest/download
 binary=$PWD/.cache/$name
 mkdir -p .cache
 
@@ -24,11 +24,11 @@ check() {
     url=http://$(<.cache/gateway-host):8787
     for _ in {1..10}; do
         if curl --noproxy '*' -fsS --max-time 2 "$url/healthz" 2>/dev/null | grep -q '^ok$'; then
-            if curl --noproxy '*' -fsS --max-time 10 "$url/v1/models" | grep -qi 'Nemotron-Labs-Cascade-3'; then
-                echo "Gateway and Cascade reachable. Set the OpenCode baseURL to $url/v1"
+            if curl --noproxy '*' -fsS --max-time 10 "$url/v1/models" | grep -qiE 'Nemotron-Labs-Cascade-3|Qwen4-35B-A3B'; then
+                echo "Gateway and EXO reachable. Set the OpenCode baseURL to $url/v1"
                 return
             fi
-            echo 'Gateway healthy, but EXO does not list Cascade. Check python3 cluster.py --start.' >&2
+            echo 'Gateway healthy, but EXO lists neither Cascade nor Qwen4. Check python3 cluster.py --start.' >&2
             exit 1
         fi
         sleep 1

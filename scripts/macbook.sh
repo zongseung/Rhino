@@ -37,8 +37,8 @@ fi
 url=http://127.0.0.1:8787
 for _ in {1..25}; do
     if curl --noproxy '*' -fsS --max-time 2 "$url/healthz" 2>/dev/null | grep -q '^ok$'; then
-        if curl --noproxy '*' -fsS --max-time 10 "$url/v1/models" | grep -qi 'Nemotron-Labs-Cascade-3'; then
-            echo "Gateway and Cascade reachable: $url/v1"
+        if curl --noproxy '*' -fsS --max-time 10 "$url/v1/models" | grep -qiE 'Nemotron-Labs-Cascade-3|Qwen4-35B-A3B'; then
+            echo "Gateway and EXO reachable: $url/v1"
             exit 0
         fi
         echo 'Gateway healthy. Check Tailscale, EXO_ORIGIN and the remote /v1/models endpoint.' >&2

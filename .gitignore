@@ -23,3 +23,8 @@ bridge.log
 *.session
 .cache/
 tokenizer.json
+qwen4/src/
+qwen4/venv/
+qwen4/home/
+qwen4/dashboard/
+qwen4/.uv/

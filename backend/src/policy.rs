@@ -105,11 +105,11 @@ fn cap_summary(input: &mut Value) {
 }
 
 pub fn prepare(input: &mut Value, tok: &Tokenizer, cache: &mut Cache) -> tokenizers::Result<()> {
-    if !input["model"]
-        .as_str()
-        .unwrap_or("")
-        .to_lowercase()
-        .contains("nemotron-labs-cascade-3-30b-a3b")
+    // ponytail: Qwen4 text is counted with Cascade's tokenizer, so its limits are approximate.
+    let model = input["model"].as_str().unwrap_or("").to_lowercase();
+    if !["nemotron-labs-cascade-3-30b-a3b", "qwen4-35b-a3b"]
+        .iter()
+        .any(|name| model.contains(name))
     {
         return Ok(());
     }
@@ -259,19 +259,22 @@ mod tests {
 
     #[test]
     fn passes_the_output_limit_under_the_name_exo_reads() {
-        let limit = |text: &str| {
-            let mut input = json!({"model":"mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+        let limit = |model: &str, text: &str| {
+            let mut input = json!({"model":model,
                 "max_completion_tokens":8192,"messages":[{"role":"user","content":text}]});
             let tok = tokenizer(json!({"[UNK]":0}));
             prepare(&mut input, &tok, &mut Cache::new()).unwrap();
             assert!(input.get("max_completion_tokens").is_none());
             input["max_tokens"].clone()
         };
-        assert_eq!(limit("hello"), 8192);
-        assert_eq!(
-            limit("<template>\n## Objective\n## Next Move\n</template>"),
-            2048
-        );
+        let summary = "<template>\n## Objective\n## Next Move\n</template>";
+        for model in [
+            "mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+            "mlx-community/Qwen4-35B-A3B-4bit",
+        ] {
+            assert_eq!(limit(model, "hello"), 8192);
+            assert_eq!(limit(model, summary), 2048);
+        }
     }
 
     #[test]

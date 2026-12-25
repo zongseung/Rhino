@@ -1,0 +1,395 @@
+diff --git a/resources/inference_model_cards/qwen3/mlx-community--Qwen4-35B-A3B-4bit.toml b/resources/inference_model_cards/qwen3/mlx-community--Qwen4-35B-A3B-4bit.toml
+new file mode 100644
+index 00000000..6646d8bd
+--- /dev/null
++++ b/resources/inference_model_cards/qwen3/mlx-community--Qwen4-35B-A3B-4bit.toml
+@@ -0,0 +1,44 @@
++model_id = "mlx-community/Qwen4-35B-A3B-4bit"
++n_layers = 40
++hidden_size = 2048
++num_key_value_heads = 2
++supports_tensor = true
++tasks = ["TextGeneration"]
++family = "qwen"
++model_type = "qwen4_moe"
++quantization = "4bit"
++base_model = "Qwen4 35B A3B"
++capabilities = ["text", "thinking", "thinking_toggle", "vision"]
++reasoning_dialect = "post_last_user"
++context_length = 262144
++backends = ["MlxMetal"]
++# The hashed n-gram table (11.5 GB) stays in the downloaded files: its rows are read
++# while running.
++[storage_size]
++in_bytes = 32154633936
++[memory_size]
++in_bytes = 20634411744
++
++# Named here because exo otherwise finds it only in an already downloaded config.json, and
++# drops images without an error until then.
++[vision]
++image_token_id = 248056
++model_type = "qwen4_moe"
++
++# Source: https://huggingface.co/Qwen/Qwen4-35B-A3B#best-practices
++[sampling_defaults]
++temperature = 1.0
++top_p = 0.95
++top_k = 20
++min_p = 0.0
++repetition_penalty = 1.0
++presence_penalty = 0.0
++
++# Source: https://huggingface.co/Qwen/Qwen4-35B-A3B#best-practices
++[sampling_defaults.non_thinking]
++temperature = 0.7
++top_p = 0.8
++top_k = 20
++min_p = 0.0
++repetition_penalty = 1.0
++presence_penalty = 1.5
+diff --git a/src/exo/worker/engines/mlx/models/qwen3/family.py b/src/exo/worker/engines/mlx/models/qwen3/family.py
+index ba71cf1e..9fe64f28 100644
+--- a/src/exo/worker/engines/mlx/models/qwen3/family.py
++++ b/src/exo/worker/engines/mlx/models/qwen3/family.py
+@@ -70,7 +70,7 @@ FAMILY = ModelFamily(
+             model_class=Qwen3VLModel,
+             tensor_parallel=QwenShardingStrategy,
+         ),
+-        # Qwen3.8-Flash-Next
++        # Qwen3.8-Flash-Next and Qwen4
+         Architecture(
+             model_type="qwen4_exp",
+             model_class=Qwen4ExpModel,
+@@ -83,13 +83,15 @@ FAMILY = ModelFamily(
+             batched_generation=False,
+         ),
+     ),
+-    # mlx-lm has no qwen4_exp: the model is in this folder's qwen4_exp.py
+-    model_classes=(
++    # mlx-lm has no qwen4_exp: the model is in this folder's qwen4_exp.py. Qwen4
++    # (qwen4_moe) is the same architecture in another size.
++    model_classes=tuple(
+         ModelClasses(
+-            model_type="qwen4_exp",
++            model_type=model_type,
+             model_class=Qwen4ExpModel,
+             model_args_class=Qwen4ExpModelArgs,
+-        ),
++        )
++        for model_type in ("qwen4_exp", "qwen4_moe")
+     ),
+     # Qwen3.8's template rejects reasoning_effort values other than xhigh/medium/low
+     reasoning_effort_hook=REASONING_EFFORT_HOOK,
+diff --git a/src/exo/worker/engines/mlx/models/qwen3/qwen4_exp.py b/src/exo/worker/engines/mlx/models/qwen3/qwen4_exp.py
+index f14bd98d..d862fa7f 100644
+--- a/src/exo/worker/engines/mlx/models/qwen3/qwen4_exp.py
++++ b/src/exo/worker/engines/mlx/models/qwen3/qwen4_exp.py
+@@ -421,7 +421,7 @@ class NGramHasher:
+ 
+ 
+ _SHARD_KEY = re.compile(
+-    r"^(?P<prefix>.*\.ple\.ple_embedding\.ngram_embedding)\.(?:shards\.|shard_)"
++    r"^(?P<prefix>.*\.ple\.ple_embedding\.ngram_embedding)\.(?:shards\.|shard_|)"
+     r"(?P<shard>\d+)\.(?P<name>weight|scales|biases)$"
+ )
+ _FLOAT_DTYPES: dict[str, np.dtype[np.generic]] = {
+@@ -597,7 +597,9 @@ class NGramEmbedding(nn.Module):
+         return self._table
+ 
+     def attach(self, table: NGramTable) -> None:
+-        if table.rows != self.hasher.rows or table.width != self.width:
++        # One table per head (mlx-lm) leaves out the padding rows, which no id reaches
++        rows = (self.hasher.rows, sum(cast(list[int], self.hasher.sizes.tolist())))
++        if table.rows not in rows or table.width != self.width:
+             raise ValueError(
+                 f"qwen4_exp: the n-gram table has {table.rows} rows of width "
+                 f"{table.width}, the config gives {self.hasher.rows} of {self.width}"
+@@ -1072,10 +1074,29 @@ def _rename(key: str) -> str:
+     return "language_model.model." + key.removeprefix("model.")
+ 
+ 
+-_DROPPED_PREFIXES = ("vision_tower.", "model.visual.", "visual.", "mtp.")
++_DROPPED_PREFIXES = (
++    "vision_tower.",
++    "model.vision_tower.",
++    "model.visual.",
++    "visual.",
++    "mtp.",
++)
+ _PER_EXPERT_KEY = re.compile(
+     r"^(?P<mlp>.*\.mlp)\.experts\.(?P<expert>\d+)\.(?P<proj>gate_proj|up_proj|down_proj)\.weight$"
+ )
++# Upstream mlx-lm's Qwen4 conversions: one n-gram table per hash head, norm gains stored as
++# 1 + w, and each block_inject_weight appended to its input_mix_weight_down as last rows.
++_MLX_LM_KEY = re.compile(r"\.ngram_embedding\.\d+\.weight$")
++_MLX_LM_GAINS = (
++    ".q_norm.weight",
++    ".k_norm.weight",
++    ".q_layernorm.weight",
++    ".k_layernorm.weight",
++    ".hc_norm.weight",
++    ".norm_key.weight",
++    ".norm_query.weight",
++    ".norm_conv.weight",
++)
+ _HASH_BUFFERS = ("layer_multipliers", "ngram_heads_vocab_sizes", "ngram_heads_offsets")
+ 
+ 
+@@ -1158,6 +1179,7 @@ class Model(nn.Module):
+         out: dict[str, mx.array] = {}
+         hash_buffers: dict[tuple[int, str], list[int]] = {}
+         per_expert: dict[tuple[str, str], dict[int, mx.array]] = {}
++        from_mlx_lm = any(_MLX_LM_KEY.search(key) for key in weights)
+         for key, value in weights.items():
+             if key.startswith(_DROPPED_PREFIXES) or ".mtp." in key:
+                 continue
+@@ -1197,6 +1219,14 @@ class Model(nn.Module):
+                 and value.shape[1] == 1
+             ):
+                 value = value.swapaxes(1, 2)
++            if from_mlx_lm:
++                if name.endswith(_MLX_LM_GAINS):
++                    value = value.astype(mx.float32) - 1.0
++                elif "_hyper_connection.input_mix_weight_down." in name:
++                    inject = name.replace(
++                        "input_mix_weight_down", "block_inject_weight"
++                    )
++                    value, out[inject] = mx.split(value, [text_args.hc_lowrank])
+             out[name] = value
+         for (mlp, proj), experts in per_expert.items():
+             stacked = [experts[index] for index in sorted(experts)]
+diff --git a/src/exo/worker/engines/mlx/models/qwen3/reasoning.py b/src/exo/worker/engines/mlx/models/qwen3/reasoning.py
+index 3fe83e34..276a99cf 100644
+--- a/src/exo/worker/engines/mlx/models/qwen3/reasoning.py
++++ b/src/exo/worker/engines/mlx/models/qwen3/reasoning.py
+@@ -5,6 +5,9 @@ With thinking on, the template accepts only "xhigh" (its default, which also add
+ instruction to think carefully), "medium" and "low" (which adds an instruction to keep
+ thinking brief), and raises on any other value, so "minimal" and "high" made requests fail.
+ With thinking off it ignores the effort.
++
++Qwen4's template accepts "xhigh", "high" (its default) and "low", and with thinking off
++rejects any of them.
+ """
+ 
+ from exo.shared.types.text_generation import ReasoningEffort, TextGenerationTaskParams
+@@ -17,11 +20,21 @@ _TEMPLATE_EFFORT: dict[ReasoningEffort, str] = {
+     "high": "xhigh",
+     "xhigh": "xhigh",
+ }
++_QWEN4_TEMPLATE_EFFORT: dict[ReasoningEffort, str] = {
++    **_TEMPLATE_EFFORT,
++    "medium": "high",
++    "high": "high",
++}
++
++
++def _is_qwen4(task_params: TextGenerationTaskParams) -> bool:
++    model = task_params.model.lower()
++    return "qwen4" in model or "qwen-4" in model
+ 
+ 
+ def applies_to(task_params: TextGenerationTaskParams) -> bool:
+     model = task_params.model.lower()
+-    return "qwen3.8" in model or "qwen-3.8" in model
++    return "qwen3.8" in model or "qwen-3.8" in model or _is_qwen4(task_params)
+ 
+ 
+ def template_effort(task_params: TextGenerationTaskParams) -> str | None:
+@@ -30,7 +43,8 @@ def template_effort(task_params: TextGenerationTaskParams) -> str | None:
+     effort = task_params.reasoning_effort
+     if effort is None or task_params.enable_thinking is False:
+         return None
+-    return _TEMPLATE_EFFORT.get(effort)
++    efforts = _QWEN4_TEMPLATE_EFFORT if _is_qwen4(task_params) else _TEMPLATE_EFFORT
++    return efforts.get(effort)
+ 
+ 
+ def thinking_off_suffix(_task_params: TextGenerationTaskParams) -> str | None:
+diff --git a/src/exo/worker/engines/mlx/models/qwen3/spec.py b/src/exo/worker/engines/mlx/models/qwen3/spec.py
+index c149a8bf..2caad697 100644
+--- a/src/exo/worker/engines/mlx/models/qwen3/spec.py
++++ b/src/exo/worker/engines/mlx/models/qwen3/spec.py
+@@ -11,6 +11,7 @@ SPEC = FamilySpec(
+             "qwen3_5",
+             "qwen3_5_moe",
+             "qwen4_exp",
++            "qwen4_moe",
+         }
+     ),
+     tensor_parallel_architectures=frozenset(
+@@ -21,12 +22,24 @@ SPEC = FamilySpec(
+             "Qwen3_5ForConditionalGeneration",
+             "Qwen3VLForConditionalGeneration",
+             "Qwen4ExpForConditionalGeneration",
++            "Qwen4MoeForConditionalGeneration",
+         }
+     ),
++    # Both vision towers are Qwen3.5's (same config fields and weight names).
++    mlx_vlm_model_type_aliases=(("qwen4_exp", "qwen3_5"), ("qwen4_moe", "qwen3_5")),
+     eos_rules=(
+-        # For Qwen3.5 / Qwen3.6 / Qwen3.8: 248046 (<|im_end|>), 248044 (<|endoftext|>)
++        # For Qwen3.5 / Qwen3.6 / Qwen3.8 / Qwen4: 248046 (<|im_end|>), 248044 (<|endoftext|>)
+         EosRule(
+-            ("qwen3.5", "qwen-3.5", "qwen3.6", "qwen-3.6", "qwen3.8", "qwen-3.8"),
++            (
++                "qwen3.5",
++                "qwen-3.5",
++                "qwen3.6",
++                "qwen-3.6",
++                "qwen3.8",
++                "qwen-3.8",
++                "qwen4",
++                "qwen-4",
++            ),
+             (248046, 248044),
+         ),
+     ),
+diff --git a/src/exo/worker/engines/mlx/models/qwen3/tests/test_qwen4_exp.py b/src/exo/worker/engines/mlx/models/qwen3/tests/test_qwen4_exp.py
+index 9b7f56d5..323ba646 100644
+--- a/src/exo/worker/engines/mlx/models/qwen3/tests/test_qwen4_exp.py
++++ b/src/exo/worker/engines/mlx/models/qwen3/tests/test_qwen4_exp.py
+@@ -303,6 +303,30 @@ def test_sanitize_maps_the_official_layout(tmp_path: Path) -> None:
+         model.sanitize(official)
+ 
+ 
++def test_sanitize_maps_the_mlx_lm_layout() -> None:
++    model = _tiny_model()
++    flat = dict(tree_flatten(model.parameters()))
++    stored: dict[str, mx.array] = {}
++    for name, value in flat.items():
++        if name.endswith(".block_inject_weight"):
++            continue
++        # linear_attn.norm is a plain weight, every other norm a 1 + w gain
++        if "norm" in name.split(".")[-2] and ".linear_attn." not in name:
++            value = value + 1.0
++        if name.endswith("_hyper_connection.input_mix_weight_down"):
++            inject = name.replace("input_mix_weight_down", "block_inject_weight")
++            value = mx.concatenate([value, flat[inject]])
++        stored[name.removeprefix("language_model.")] = value
++    table = "model.layers.1.ple.ple_embedding.ngram_embedding"
++    stored[f"{table}.0.weight"] = mx.zeros((4, 4))
++    stored["model.vision_tower.blocks.0.attn.qkv.weight"] = mx.zeros((4, 4))
++
++    sanitized = model.sanitize(stored)
++    assert set(sanitized) == set(flat)
++    for name, value in sanitized.items():
++        assert mx.allclose(value, flat[name], atol=1e-6), name
++
++
+ def test_every_parameter_is_a_checkpoint_tensor() -> None:
+     """The mlx-community 4-bit layout: quantising the model gives the same tensor names
+     as the conversion (no parameter is left to its initial value by a strict=False load)."""
+diff --git a/src/exo/worker/engines/mlx/models/tests/test_spec_registry.py b/src/exo/worker/engines/mlx/models/tests/test_spec_registry.py
+index 990a3592..f8821a38 100644
+--- a/src/exo/worker/engines/mlx/models/tests/test_spec_registry.py
++++ b/src/exo/worker/engines/mlx/models/tests/test_spec_registry.py
+@@ -59,6 +59,8 @@ _MAIN_TENSOR_ARCHITECTURES = [
+ _MAIN_MLX_VLM_MODEL_TYPE_ALIASES: dict[str, str] = {
+     "kimi_k25": "kimi_vl",
+     "kimi_k26": "kimi_vl",
++    "qwen4_exp": "qwen3_5",
++    "qwen4_moe": "qwen3_5",
+ }
+ 
+ 
+@@ -129,7 +131,7 @@ _CARDS = [card for _, card in _CARD_FILES]
+ 
+ 
+ def test_there_are_builtin_cards() -> None:
+-    assert len(_CARDS) == 158
++    assert len(_CARDS) == 159
+ 
+ 
+ @pytest.mark.parametrize(
+@@ -174,6 +176,7 @@ _ADDED_TENSOR_ARCHITECTURES = frozenset(
+         "DeepseekV41ForCausalLM",
+         "Glm5NextForConditionalGeneration",
+         "Qwen4ExpForConditionalGeneration",
++        "Qwen4MoeForConditionalGeneration",
+     }
+ )
+ 
+@@ -233,9 +236,11 @@ _EOS_MODEL_IDS = (
+ 
+ 
+ def _expected_eos_token_ids(model_id: str) -> list[int] | None:
+-    """main's rules, plus Qwen3.8 (added since; same ids as Qwen3.5 / Qwen3.6)."""
++    """main's rules, plus Qwen3.8 and Qwen4 (added since; same ids as Qwen3.5 / Qwen3.6)."""
+     main = _main_eos_token_ids(model_id)
+-    if main is None and any(f in model_id.lower() for f in ("qwen3.8", "qwen-3.8")):
++    if main is None and any(
++        f in model_id.lower() for f in ("qwen3.8", "qwen-3.8", "qwen4", "qwen-4")
++    ):
+         return [248046, 248044]
+     return main
+ 
+diff --git a/src/exo/worker/engines/mlx/vision.py b/src/exo/worker/engines/mlx/vision.py
+index 79655a33..e7490137 100644
+--- a/src/exo/worker/engines/mlx/vision.py
++++ b/src/exo/worker/engines/mlx/vision.py
+@@ -153,6 +153,16 @@ def decode_base64_image(b64_data: str) -> Image.Image:
+     return img.convert("RGB")
+ 
+ 
++def _alias_vision_model_type(vision_config: object, model_type: str) -> None:
++    """Give an aliased model's vision config its alias's type name: mlx-vlm's vision
++    models accept only the type names they were written for."""
++    aliased = _MLX_VLM_MODEL_TYPE_ALIASES.get(model_type)
++    if aliased is not None and str(getattr(vision_config, "model_type", "")).startswith(
++        model_type
++    ):
++        setattr(vision_config, "model_type", aliased)  # noqa: B010
++
++
+ def _format_vlm_messages(
+     messages: list[dict[str, Any]],
+     model_type: str,
+@@ -312,6 +322,7 @@ class VisionEncoder:
+         vision_config = vision_config_cls(  # type: ignore
+             **_filter_config(vision_config_cls, vision_cfg)  # type: ignore
+         )
++        _alias_vision_model_type(cast(object, vision_config), self._config.model_type)
+         self._spatial_merge_size = getattr(vision_config, "spatial_merge_size", 2)  # type: ignore
+         self._vision_tower = vision_model_cls(vision_config)
+         model_mod: Any = None
+@@ -439,7 +450,7 @@ class VisionEncoder:
+         if not safetensors_files:
+             raise FileNotFoundError(f"No safetensors files found in {self._model_path}")
+ 
+-        vision_prefixes = ["vision_tower.", "model.visual."]
++        vision_prefixes = ["vision_tower.", "model.vision_tower.", "model.visual."]
+         projector_prefixes = [
+             "embed_vision.",
+             "multi_modal_projector.",
+@@ -489,6 +500,17 @@ class VisionEncoder:
+             if sanitize is not None:
+                 vision_weights = sanitize(vision_weights)
+ 
++        # mlx-lm stores Qwen4's patch embedding as a Linear over (C, T, H, W) patches
++        patch = "patch_embed.proj.weight"
++        if patch in vision_weights and vision_weights[patch].ndim == 2:
++            shape = self._vision_tower.patch_embed.proj.weight.shape  # type: ignore
++            out, time, height, width, channels = cast("tuple[int, ...]", shape)
++            vision_weights[patch] = (
++                vision_weights[patch]
++                .reshape(out, channels, time, height, width)  # type: ignore
++                .transpose(0, 2, 3, 4, 1)
++            )
++
+         self._vision_tower.load_weights(list(vision_weights.items()))
+         mx.eval(self._vision_tower.parameters())
+ 
+@@ -790,8 +812,11 @@ class VisionProcessor:
+         if image_token is None:
+             image_token = tokenizer.decode([self.vision_config.image_token_id])
+ 
++        # mlx-vlm formats the prompt of an aliased model as its alias's
++        model_type = self.vision_config.model_type
+         formatted_messages = _format_vlm_messages(
+-            chat_template_messages, self.vision_config.model_type
++            chat_template_messages,
++            _MLX_VLM_MODEL_TYPE_ALIASES.get(model_type, model_type),
+         )
+ 
+         prompt = build_vision_prompt(
