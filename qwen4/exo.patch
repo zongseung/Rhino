@@ -48,6 +48,67 @@ index 00000000..6646d8bd
 +min_p = 0.0
 +repetition_penalty = 1.0
 +presence_penalty = 1.5
+diff --git a/src/exo/worker/engines/mlx/generator/generate.py b/src/exo/worker/engines/mlx/generator/generate.py
+index 95d5acb8..5708f5fc 100644
+--- a/src/exo/worker/engines/mlx/generator/generate.py
++++ b/src/exo/worker/engines/mlx/generator/generate.py
+@@ -61,6 +61,7 @@ from exo.worker.engines.mlx.sharding.pipeline import (
+ from exo.worker.engines.mlx.types import KVCacheType, Model, SnapshotCache
+ from exo.worker.engines.mlx.utils_mlx import (
+     apply_chat_template,
++    detect_thinking_prompt_suffix,
+     fix_unmatched_think_end_tokens,
+     mx_barrier,
+     system_prompt_token_count,
+@@ -476,6 +477,38 @@ def ban_token_ids(token_ids: list[int]) -> Callable[[mx.array, mx.array], mx.arr
+     return proc
+ 
+ 
++def limit_thinking(
++    tokenizer: TokenizerWrapper, max_tokens: int
++) -> Callable[[mx.array, mx.array], mx.array]:
++    """For a prompt that opens thinking: end it after three quarters of max_tokens, with
++    mlx-vlm's budget. A hard question can otherwise think through the whole limit and never
++    answer."""
++    from mlx_vlm.utils import ThinkingBudgetCriteria
++
++    budget = ThinkingBudgetCriteria(
++        tokenizer,
++        thinking_budget=max_tokens * 3 // 4,
++        thinking_end_token=cast(str, tokenizer.think_end),
++        thinking_start_token=cast(str, tokenizer.think_start),
++        enable_thinking=True,
++        prompt_preopens_thinking=True,
++    )
++    pending: list[mx.array] = []
++
++    def proc(history: mx.array, logits: mx.array) -> mx.array:
++        if not budget.in_thinking:
++            return logits
++        # The newest token is still being computed: read the one before it
++        pending.append(history[-1])
++        mx.async_eval(pending)
++        forced = budget(int(pending.pop(0).item())) if len(pending) > 1 else None
++        if forced is None:
++            return logits
++        return mx.where(mx.arange(logits.shape[-1]) == forced, logits, -mx.inf)
++
++    return proc
++
++
+ def eos_ids_from_tokenizer(tokenizer: TokenizerWrapper) -> list[int]:
+     eos: list[int] | None = getattr(tokenizer, "eos_token_ids", None)
+     if eos is None:
+@@ -617,6 +650,9 @@ def mlx_generate(
+         # Only sample length eos tokens
+         eos_ids = eos_ids_from_tokenizer(tokenizer)
+         logits_processors = [ban_token_ids(eos_ids)] + logits_processors
++    if detect_thinking_prompt_suffix(prompt, tokenizer):
++        limit = task.max_output_tokens or MAX_TOKENS
++        logits_processors.append(limit_thinking(tokenizer, limit))
+ 
+     sampler = make_sampler(
+         temp=task.temperature if task.temperature is not None else 0.7,
 diff --git a/src/exo/worker/engines/mlx/models/qwen3/family.py b/src/exo/worker/engines/mlx/models/qwen3/family.py
 index ba71cf1e..9fe64f28 100644
 --- a/src/exo/worker/engines/mlx/models/qwen3/family.py
@@ -530,6 +591,43 @@ index 990a3592..f8821a38 100644
          return [248046, 248044]
      return main
  
+diff --git a/src/exo/worker/engines/mlx/tests/test_limit_thinking.py b/src/exo/worker/engines/mlx/tests/test_limit_thinking.py
+new file mode 100644
+index 00000000..390d4ca8
+--- /dev/null
++++ b/src/exo/worker/engines/mlx/tests/test_limit_thinking.py
+@@ -0,0 +1,31 @@
++# pyright: reportArgumentType=false
++"""A model that never stops thinking still gets a quarter of max_tokens for its answer."""
++
++from typing import final
++
++import mlx.core as mx
++
++from exo.worker.engines.mlx.generator.generate import limit_thinking
++
++WORD, NEWLINE, THINK, END_THINK = range(4)
++
++
++@final
++class FakeTokenizer:
++    think_start = "<think>"
++    think_end = "</think>"
++
++    def encode(self, text: str, add_special_tokens: bool = True) -> list[int]:
++        return [{"\n": NEWLINE, "<think>": THINK, "</think>": END_THINK}[text]]
++
++
++def test_thinking_ends_in_time_for_an_answer() -> None:
++    limit = limit_thinking(FakeTokenizer(), 40)
++    tokens = [THINK]
++    for _ in range(40):
++        logits = mx.array([[5.0, 0.0, 0.0, 0.0]])  # always the next word
++        tokens.append(int(limit(mx.array(tokens), logits).argmax().item()))
++    end = tokens.index(END_THINK)
++    assert 30 <= end <= 35
++    assert tokens[end - 1] == NEWLINE
++    assert tokens[end + 1 :] == [WORD] * (40 - end)
 diff --git a/src/exo/worker/engines/mlx/vision.py b/src/exo/worker/engines/mlx/vision.py
 index 79655a33..e7490137 100644
 --- a/src/exo/worker/engines/mlx/vision.py

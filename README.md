@@ -117,7 +117,7 @@ Qwen4 35B A3B 4bit는 Cascade용 EXO v1.0.71에서 실행되지 않는다. [패�
 ./qwen4/switch.sh cascade     # A에서만. 다시 Cascade로 돌아간다
 ```
 
-저장소를 업데이트한 뒤 A에서 `git pull`과 `./qwen4/switch.sh qwen4`를 실행하면 세 대에 새 패치가 적용된다. `switch.sh`는 실행 중인 Cascade에서 `ssh.conf` 위치를 찾고, B와 C의 `~/exo-custom-agent`를 사용한다. ssh로 켠 프로그램은 macOS가 로컬 네트워크 접근을 막을 수 있어 세 대 모두 터미널 창을 열어 켠다. 따라서 세 대에 로그인되어 있어야 하고, 열린 창은 닫지 않는다. 접근을 묻는 창이 뜨면 허용한다.
+저장소를 업데이트한 뒤 A에서 `git pull`과 `./qwen4/switch.sh qwen4`를 실행하면 세 대에 새 패치가 적용된다. 생각이 길어져 답을 못 쓰는 일을 막기 위해 mlx-vlm의 생각 한도를 연결했다. 생각이 요청한 최대 출력의 4분의 3에 이르면 끝내고 답을 쓴다. `switch.sh`는 실행 중인 Cascade에서 `ssh.conf` 위치를 찾고, B와 C의 `~/exo-custom-agent`를 사용한다. ssh로 켠 프로그램은 macOS가 로컬 네트워크 접근을 막을 수 있어 세 대 모두 터미널 창을 열어 켠다. 따라서 세 대에 로그인되어 있어야 하고, 열린 창은 닫지 않는다. 접근을 묻는 창이 뜨면 허용한다.
 
 Cascade와 같은 52425번 포트를 쓰므로 게이트웨이는 그대로 사용한다. OpenCode 모델 이름만 `mlx-community/Qwen4-35B-A3B-4bit`로 바꾼다. EXO는 Qwen4의 3차원 그림 위치를 사용하지 않으므로 복잡한 그림에서 위치를 묻는 답은 부정확할 수 있다.
 
