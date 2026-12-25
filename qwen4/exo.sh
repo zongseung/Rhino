@@ -7,6 +7,8 @@ commit=a60b95698ca81737d367443674dd5563cbc9559b
 model=mlx-community/Qwen4-35B-A3B-4bit
 api=http://127.0.0.1:52425
 usage() { echo 'Usage: qwen4/exo.sh setup | fetch | start NAME (same on all three Macs) | load (on A) | stop' >&2; exit 2; }
+# From clean source, so that a changed exo.patch also takes effect.
+patch_source() { git -C src checkout -q -f; git -C src clean -fdq -- resources src; git -C src apply ../exo.patch; }
 running() { [[ -f exo.pid ]] && [[ $(ps -p "$(<exo.pid)" -o command=) == *"$PWD/venv/bin/exo "* ]]; }
 
 case "${1:-}" in
@@ -18,7 +20,7 @@ case "${1:-}" in
     git init -q src
     git -C src fetch -q --depth 1 https://github.com/exo-explore/exo.git "$commit"
     git -C src checkout -q FETCH_HEAD
-    git -C src apply ../exo.patch
+    patch_source
     "$uv" venv -q --clear --python 3.13 venv
     "$uv" pip install -p venv -r requirements.txt
     # Fewer Rust jobs than cores: Cascade may still hold most of the 16 GB.
@@ -40,6 +42,7 @@ case "${1:-}" in
         echo 'Port 52425 is in use, probably by Cascade. Stop that EXO first.' >&2
         exit 1
     fi
+    patch_source
     EXO_HOME=$PWD/home EXO_DASHBOARD_DIR=$PWD/dashboard EXO_ZENOH_NAMESPACE=$2 TOKENIZERS_PARALLELISM=false \
         nohup caffeinate -is "$PWD/venv/bin/exo" --api-port 52425 >>exo.log 2>&1 </dev/null &
     for _ in {1..60}; do

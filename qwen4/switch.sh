@@ -16,6 +16,8 @@ conf=$(<home/cascade-ssh-conf)
 name=$(<home/cluster-name)
 
 on() { if [[ $1 == A ]]; then bash -c "$2"; else ssh -n -F "$conf" "$1" "$2"; fi; }
+# Same scripts and patch everywhere, before anything is stopped.
+[[ $1 == cascade ]] || for mac in B C; do on "$mac" 'git -C ~/exo-custom-agent pull -q'; done
 # Whichever EXO holds the API port, Cascade's or this one.
 stop='port() { lsof -nP -tiTCP:52425 -sTCP:LISTEN; }
 port | xargs kill -INT

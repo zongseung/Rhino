@@ -106,7 +106,7 @@ API는 52425번 포트에 바인딩된다. 신뢰하는 사설망으로 접근�
 
 ## Qwen4
 
-Qwen4 35B A3B 4bit는 Cascade용 EXO v1.0.71에서 실행되지 않는다. [패치](qwen4/exo.patch)는 EXO의 2026년 11월 6일 커밋에 Qwen4의 모델 이름, mlx-lm 가중치 형식, 생각 강도와 그림 입력을 추가한다. 작은 모델의 계산과 3분할, 실제 그림 가중치는 맥북에서 [mlx-lm의 Qwen4 구현](https://github.com/ml-explore/mlx-lm/pull/2141)과 비교했다. 2026년 12월 25일 Mac mini 세 대에서 전체 모델로 글, 도구 호출, 그림 입력, 취소를 확인했다. B와 C 사이를 Wi-Fi로 연결한 상태에서 한 번씩 측정했다. 입력 7,647토큰의 첫 응답은 32초, 28,547토큰은 101초였고, 같은 문서에 질문만 바꾸면 7.8초였다. 생성 속도는 초당 약 13토큰이다.
+Qwen4 35B A3B 4bit는 Cascade용 EXO v1.0.71에서 실행되지 않는다. [패치](qwen4/exo.patch)는 EXO의 2026년 11월 6일 커밋에 Qwen4의 모델 이름, mlx-lm 가중치 형식, 생각 강도와 그림 입력을 추가한다. 작은 모델의 계산과 3분할, 실제 그림 가중치는 맥북에서 [mlx-lm의 Qwen4 구현](https://github.com/ml-explore/mlx-lm/pull/2141)과 비교했다. 2026년 12월 25일 Mac mini 세 대에서 전체 모델로 글, 도구 호출, 그림 입력, 취소를 확인했다. B와 C 사이를 Wi-Fi로 연결한 상태에서 한 번씩 측정했다. 입력 7,647토큰의 첫 응답은 32초, 28,547토큰은 101초였고, 같은 문서에 질문만 바꾸면 7.8초였다. 생성 속도는 초당 약 13토큰이다. 약 4만 토큰에서는 16GB Mac의 GPU 메모리가 부족해 실패했다. 이후 패치에 [EXO의 분할 계산](https://github.com/exo-explore/exo/pull/2610)을 넣어, 맥북에서 잰 어텐션 한 층의 추가 메모리가 4만 2천 토큰에서 2.71GB에서 0.49GB로 줄었다.
 
 세 대 모두에 Xcode 명령줄 도구가 필요하다. Cascade 실행기와 달리 A가 B와 C 사이를 중계하지 않으므로 각 Mac이 나머지 두 대의 52425번 포트에 직접 접속할 수 있어야 한다. B와 C 사이는 썬더볼트 케이블이 가장 빠르고, 없으면 같은 Wi-Fi를 쓴다. 세 대를 고리로 이으면 Thunderbolt Bridge가 네트워크를 마비시킬 수 있다. 케이블을 꽂기 전에 세 대 모두에서 `sudo networksetup -setnetworkserviceenabled "Thunderbolt Bridge" off`를 실행한다. 가중치 32GB는 세 대가 각각 전부 받는다. 설치는 `qwen4` 폴더 안에만 하고 Cascade를 바꾸지 않는다.
 
@@ -117,7 +117,7 @@ Qwen4 35B A3B 4bit는 Cascade용 EXO v1.0.71에서 실행되지 않는다. [패�
 ./qwen4/switch.sh cascade     # A에서만. 다시 Cascade로 돌아간다
 ```
 
-`switch.sh`는 실행 중인 Cascade에서 `ssh.conf` 위치를 찾고, B와 C의 `~/exo-custom-agent`를 사용한다. ssh로 켠 프로그램은 macOS가 로컬 네트워크 접근을 막을 수 있어 B와 C에서는 터미널 창을 열어 켠다. 따라서 두 Mac에 로그인되어 있어야 한다. 접근을 묻는 창이 뜨면 허용한다.
+저장소를 업데이트한 뒤 A에서 `git pull`과 `./qwen4/switch.sh qwen4`를 실행하면 세 대에 새 패치가 적용된다. `switch.sh`는 실행 중인 Cascade에서 `ssh.conf` 위치를 찾고, B와 C의 `~/exo-custom-agent`를 사용한다. ssh로 켠 프로그램은 macOS가 로컬 네트워크 접근을 막을 수 있어 B와 C에서는 터미널 창을 열어 켠다. 따라서 두 Mac에 로그인되어 있어야 한다. 접근을 묻는 창이 뜨면 허용한다.
 
 Cascade와 같은 52425번 포트를 쓰므로 게이트웨이는 그대로 사용한다. OpenCode 모델 이름만 `mlx-community/Qwen4-35B-A3B-4bit`로 바꾼다. EXO는 Qwen4의 3차원 그림 위치를 사용하지 않으므로 복잡한 그림에서 위치를 묻는 답은 부정확할 수 있다.
 
