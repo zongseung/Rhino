@@ -23,15 +23,22 @@ def assigned(preview):
     return len(next(iter(preview["instance"].values()))["shardAssignments"]["nodeToRunner"])
 
 
-if not call("/state")["instances"]:
+def plan():
     previews = call("/instance/previews?model_id=" + urllib.parse.quote(MODEL, safe=""))["previews"]
     plans = [p for p in previews if p.get("instance") and p["sharding"] == "Pipeline"
              and p["instance_meta"] == "MlxRing" and assigned(p) == NODES]
-    if not plans:
-        reasons = sorted({str(p["error"]) for p in previews if p.get("error")})
-        sys.exit(f"No split over {NODES} Macs is possible yet. Every Mac must reach the two others on port 52425.\n"
-                 + "\n".join(reasons))
-    call("/instance", {"instance": plans[0]["instance"]})
+    return plans, sorted({str(p["error"]) for p in previews if p.get("error")})
+
+
+if not call("/state")["instances"]:
+    print(f"Waiting up to 3 minutes for {NODES} connected Macs", flush=True)
+    deadline = time.monotonic() + 180
+    while not (found := plan())[0]:
+        if time.monotonic() > deadline:
+            sys.exit(f"No split over {NODES} Macs is possible. Every Mac must reach the two others on port 52425.\n"
+                     + "\n".join(found[1]))
+        time.sleep(3)
+    call("/instance", {"instance": found[0][0]["instance"]})
 last = None
 while True:
     now = runners()

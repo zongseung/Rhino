@@ -113,11 +113,13 @@ Qwen4 35B A3B 4bit는 Cascade용 EXO v1.0.71에서 실행되지 않는다. [패�
 ```sh
 ./qwen4/exo.sh setup          # 세 대 모두
 ./qwen4/exo.sh fetch          # 세 대 모두. Cascade를 실행한 채로 받을 수 있다
-./qwen4/exo.sh start NAME     # Cascade를 중지한 뒤 세 대 모두 같은 이름으로
-./qwen4/exo.sh load           # A에서만
+./qwen4/switch.sh qwen4       # A에서만. 세 대의 Cascade를 끄고 Qwen4를 켠다
+./qwen4/switch.sh cascade     # A에서만. 다시 Cascade로 돌아간다
 ```
 
-Cascade와 같은 52425번 포트를 쓰므로 게이트웨이는 그대로 사용한다. OpenCode 모델 이름만 `mlx-community/Qwen4-35B-A3B-4bit`로 바꾼다. Cascade로 돌아가려면 세 대에서 `./qwen4/exo.sh stop`을 실행하고 A에서 `python3 cluster.py --start`를 실행한다. EXO는 Qwen4의 3차원 그림 위치를 사용하지 않으므로 그림 속 위치를 묻는 답은 부정확할 수 있다.
+`switch.sh`는 실행 중인 Cascade에서 `ssh.conf` 위치를 찾고, B와 C의 `~/exo-custom-agent`를 사용한다. ssh로 켠 프로그램은 macOS가 로컬 네트워크 접근을 막을 수 있어 B와 C에서는 터미널 창을 열어 켠다. 따라서 두 Mac에 로그인되어 있어야 한다. 접근을 묻는 창이 뜨면 허용한다.
+
+Cascade와 같은 52425번 포트를 쓰므로 게이트웨이는 그대로 사용한다. OpenCode 모델 이름만 `mlx-community/Qwen4-35B-A3B-4bit`로 바꾼다. EXO는 Qwen4의 3차원 그림 위치를 사용하지 않으므로 그림 속 위치를 묻는 답은 부정확할 수 있다.
 
 ## OpenCode
 
