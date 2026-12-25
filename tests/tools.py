@@ -27,7 +27,7 @@ assert limit_compaction(prepare(summary)).max_output_tokens==1024
 summary["max_tokens"]=8192
 assert limit_compaction(prepare(summary)).max_output_tokens==2048
 guard=RepetitionGuard()
-assert sum(guard.push(77) for _ in range(8))==1
+assert sum(guard.push(77) for _ in range(256))==1
 print("PASS: caps, Unicode, long lines, paging, compaction and repetition")
 
 # A read starting far below the old prefix must be discoverable in either language.

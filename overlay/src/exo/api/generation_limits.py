@@ -1,5 +1,7 @@
 """Per-request limits for local text generation."""
 
+from collections import deque
+
 from exo.shared.types.text_generation import TextGenerationTaskParams
 
 
@@ -28,22 +30,19 @@ def limit_compaction(task: TextGenerationTaskParams) -> TextGenerationTaskParams
 
 
 class RepetitionGuard:
-    """Match consecutive token blocks at the tail as in vLLM check_sequence_repetition."""
+    """Measure how many tokens the tail has repeated a block of 1 to max_period tokens."""
 
-    repeats = 8
+    # ponytail: one fixed limit, so a literal list of 86 zeros (3 tokens each) still stops.
+    # Raise it if long constant data is a normal answer.
+    limit = 256
     max_period = 16
 
     def __init__(self) -> None:
-        self.tokens: list[int] = []
+        self.tail: deque[int] = deque(maxlen=self.max_period)
+        self.runs = list(range(self.max_period + 1))
 
     def push(self, token_id: int) -> int:
-        tokens = self.tokens
-        tokens.append(token_id)
-        if len(tokens) > self.max_period * self.repeats:
-            tokens.pop(0)
-        for period in range(1, len(tokens) // self.repeats + 1):
-            if tokens[-period - 1] != token_id:
-                continue
-            if tokens[-period * self.repeats:] == tokens[-period:] * self.repeats:
-                return period
-        return 0
+        for period, previous in enumerate(self.tail, 1):
+            self.runs[period] = self.runs[period] + 1 if previous == token_id else period
+        self.tail.appendleft(token_id)
+        return next((period for period, run in enumerate(self.runs) if run >= self.limit), 0)

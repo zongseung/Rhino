@@ -226,8 +226,7 @@ class TextGenerationResponse(StreamingResponse):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            with anyio.move_on_after(5, shield=True):
-                await self._finish()
+            await self._finish()
 ONBOARDING_COMPLETE_FILE = EXO_CACHE_HOME / "onboarding_complete"
 
 
@@ -677,13 +676,23 @@ class API:
         if command_id in self._cancelled_text_commands:
             return
         self._cancelled_text_commands.add(command_id)
-        try:
-            await self._send(TaskCancelled(cancelled_command_id=command_id))
-            logger.info("Text cancellation requested for {}", command_id)
-        except BaseException:
-            self._cancelled_text_commands.discard(command_id)
-            raise
+        logger.info("Text cancellation requested for {}", command_id)
         self._tg.start_soon(self._finish_cancelled_text, command_id, self._system_id)
+
+    async def _deliver(
+        self, command: TaskCancelled | TaskFinished, owner: SystemId
+    ) -> None:
+        """Run in the API task group, which outlives the HTTP response and any election."""
+        while self.paused:
+            await self.paused_ev.wait()
+        # reset() gave the API a new id: the new master never knew this command.
+        if self._system_id != owner:
+            logger.info("Master changed, not sending {!r}", command)
+            return
+        try:
+            await self._send(command)
+        except (BrokenResourceError, ClosedResourceError):
+            logger.warning("Command channel closed, not sent: {!r}", command)
 
     async def _finish_cancelled_text(
         self, command_id: CommandId, owner: SystemId
@@ -693,7 +702,8 @@ class API:
         observed = False
         idle_since: float | None = None
         try:
-            with anyio.move_on_after(120):
+            await self._deliver(TaskCancelled(cancelled_command_id=command_id), owner)
+            with anyio.move_on_after(120) as cleanup:
                 while self._system_id == owner:
                     task = next(
                         (
@@ -713,8 +723,7 @@ class API:
                         if instance is None or task.task_status in (
                             TaskStatus.Complete, TaskStatus.Failed, TaskStatus.TimedOut
                         ):
-                            await self._send(TaskFinished(finished_command_id=command_id))
-                            return
+                            break
                         # A request cancelled before dispatch may never emit Complete.
                         if task.task_status == TaskStatus.Cancelled and all(
                             isinstance(self.state.runners.get(r), (RunnerReady, RunnerFailed, RunnerShutdown))
@@ -723,14 +732,14 @@ class API:
                             if idle_since is None:
                                 idle_since = time.monotonic()
                             elif time.monotonic() - idle_since >= 1:
-                                await self._send(TaskFinished(finished_command_id=command_id))
-                                return
+                                break
                         else:
                             idle_since = None
                     await anyio.sleep(0.2)
-            logger.warning("Text cancellation cleanup timed out: {}", command_id)
-        except (BrokenResourceError, ClosedResourceError):
-            return
+            if cleanup.cancelled_caught:
+                logger.warning("Text cancellation cleanup timed out: {}", command_id)
+            elif self._system_id == owner:
+                await self._deliver(TaskFinished(finished_command_id=command_id), owner)
         finally:
             if self._system_id == owner:
                 self._cancelled_text_commands.discard(command_id)
@@ -757,13 +766,12 @@ class API:
                         period = guard.push(chunk.token_id)
                         if period:
                             logger.warning(
-                                "Stopping repeated output for {} (period {}, count {})",
-                                command_id, period, guard.repeats,
+                                "Stopping repeated output for {} (period {}, {} tokens)",
+                                command_id, period, guard.limit,
                             )
                             # Terminate the distributed job before the adapter returns.
                             # An interrupted summary must never appear to be a valid checkpoint.
-                            with anyio.move_on_after(5, shield=True):
-                                await self._finish_text_response(command_id)
+                            await self._finish_text_response(command_id)
                             yield ErrorChunk(
                                 model=chunk.model,
                                 error_message="repetition_detected: generation interrupted",
@@ -775,25 +783,26 @@ class API:
                     )
                     # Adapters can return as soon as they emit the terminal chunk.
                     if completed:
-                        with anyio.move_on_after(5, shield=True):
-                            await self._finish_text_response(command_id, complete=True)
+                        await self._finish_text_response(command_id, complete=True)
                     yield chunk
                     if completed:
                         break
         finally:
-            with anyio.move_on_after(5, shield=True):
-                await self._finish_text_response(command_id, complete=completed)
+            await self._finish_text_response(command_id, complete=completed)
 
     async def _finish_text_response(
         self, command_id: CommandId, *, complete: bool = False
     ) -> None:
+        # Never suspend in here: callers may already be cancelled and use no shield.
         if sender := self._text_generation_queues.pop(command_id, None):
             sender.close()
         if command_id not in self._live_text_commands:
             return
         self._live_text_commands.remove(command_id)
         if complete and command_id not in self._cancelled_text_commands:
-            await self._send(TaskFinished(finished_command_id=command_id))
+            self._tg.start_soon(
+                self._deliver, TaskFinished(finished_command_id=command_id), self._system_id
+            )
         elif not complete:
             await self._cancel_text_command(command_id)
 
@@ -942,8 +951,7 @@ class API:
         try:
             await self._send(command)
         except BaseException:
-            with anyio.move_on_after(5, shield=True):
-                await self._finish_text_response(command.command_id)
+            await self._finish_text_response(command.command_id)
             raise
 
     async def chat_completions(
