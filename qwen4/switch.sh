@@ -37,10 +37,11 @@ fi
 
 # Same scripts and patch everywhere, before anything is stopped.
 [[ $1 == cascade ]] || for mac in B C; do on "$mac" 'git -C ~/exo-custom-agent pull -q'; done
-# Whichever EXO holds the API port, Cascade's or this one.
-stop='port() { lsof -nP -tiTCP:52425 -sTCP:LISTEN; }
-port | xargs kill -INT
-for i in $(seq 90); do port >/dev/null || exit 0; sleep 1; done
+# Whichever EXO holds the API port, Cascade's or this one. Wait for the process and not only
+# for the port: it closes the port seconds before it ends, and a start in between is refused.
+stop='pids=$(lsof -nP -tiTCP:52425 -sTCP:LISTEN) || exit 0
+echo "$pids" | xargs kill -INT
+for i in $(seq 90); do echo "$pids" | xargs kill -0 2>/dev/null || exit 0; sleep 1; done
 exit 1'
 for mac in A B C; do
     on "$mac" "$stop" || { echo "EXO on Mac $mac did not stop. Nothing was started." >&2; exit 1; }
