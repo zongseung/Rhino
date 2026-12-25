@@ -1,13 +1,47 @@
 # Nemotron-agent
 
-Mac mini 세 대에서 NVIDIA Nemotron Labs Cascade 3 30B A3B 4bit를 실행하고 OpenCode에 연결하는 EXO 확장 프로젝트다. EXO v1.0.71의 변경 파일과 Rust 도구 결과 처리기, 검색 모듈, OpenCode 설정 예제, 회귀 테스트를 포함한다.
+맥북에서 Rust 게이트웨이를 개발하고 Mac mini 세 대에서 EXO v1.0.71과 NVIDIA Nemotron Labs Cascade 3 30B A3B 4bit를 실행한다. 맥북에서 코드를 바꾸거나 이미지를 교체해도 추론 노드를 다시 시작할 필요가 없다.
 
-## 무엇을 개선하나
+```text
+MacBook     OpenCode → 127.0.0.1:8787/v1 → Rust gateway
+                                             │ private network
+Mac mini A                                   └── EXO :52425/v1
+                                                  B → A → C · MLX / Metal
+```
 
-- **입력 재사용** — 검증된 공통 토큰 안에서 복원할 수 있는 가장 긴 위치를 선택한다. 하이브리드 모델의 순차 상태는 항목당 최대 세 지점에 둔다. 고정 지침 끝, 마지막 질문 직전, 생성 직전을 우선한다.
-- **메모리 관리** — 장치별 메모리 사용률 중 최댓값을 본다. 짧은 보조 요청 하나가 유일한 긴 캐시를 밀어낼 때 보조 요청의 캐시 저장을 한 번 생략할 수 있다. 높은 메모리 압박에서는 기존 제거 정책으로 돌아간다.
-- **도구 결과** — Rust가 모델 토크나이저로 도구 결과를 제한한다. 큰 파일의 첫 페이지는 질문에 맞는 줄을 우선한다. Node의 인메모리 SQLite FTS5를 사용할 수 없으면 Rust 검색을 사용한다. 클라이언트 파일 경로를 서버에서 열지 않는다.
-- **에이전트** — 함수 도구 순서를 고정한다. 같은 요청에 이미 있는 긴 스킬의 동일한 재호출은 첫 본문을 참조하고 새 인자를 유지한다. 연결이 끊긴 요청과 대기 작업 정리, 요약 출력 제한과 반복 생성 감지도 포함한다.
+## 맥북에서 시작
+
+Apple Silicon 맥북에 Docker Desktop과 Git이 필요하다. 아래 예시의 주소를 사설망에서 연결 가능한 Mac mini A의 주소로 교체한다. 끝에 /v1을 붙이지 않는다.
+
+```sh
+git clone https://github.com/zongseung/Nemotron-agent.git
+cd Nemotron-agent
+export EXO_ORIGIN=http://YOUR-PRIVATE-EXO-HOST:52425
+./scripts/macbook.sh start
+```
+
+기본 실행은 GitHub Actions에서 테스트한 [GHCR 이미지](https://github.com/zongseung/Nemotron-agent/pkgs/container/nemotron-agent)를 받는다. 모델과 MLX는 내려받지 않는다. 공개 모델의 tokenizer.json만 내려받아 SHA-256을 확인하고 읽기 전용으로 연결한다. Docker 포트는 127.0.0.1에만 공개한다. 실제 주소를 저장하려면 저장소 루트에 Git이 무시하는 .env 파일을 만들고 EXO_ORIGIN 값을 기록한다. 터미널에 export한 값은 .env보다 우선한다.
+
+| 명령 | 동작 |
+|---|---|
+| `./scripts/macbook.sh check` | 로컬 상태와 사설 EXO 모델 목록 확인 |
+| `./scripts/macbook.sh stop` | 맥북 게이트웨이만 중지 |
+| `./scripts/macbook.sh dev` | 터미널에 EXO_ORIGIN을 export한 뒤 로컬 Cargo로 실행. 먼저 같은 포트의 컨테이너를 중지한다. |
+| `./scripts/macbook.sh build` | 맥북의 현재 코드로 개발용 Docker 이미지 빌드 및 실행 |
+| `cargo test --locked --manifest-path backend/Cargo.toml` | 맥북 Rust 단위 테스트 |
+
+OpenCode CLI를 사용하는 경우 작업할 프로젝트 폴더에서 `~/Developer/Nemotron-agent/scripts/opencode-gateway.sh`를 실행한다. 설치 위치가 다르면 경로를 조정한다. 이 명령은 해당 프로세스에만 설정 파일을 지정한다. 데스크톱 앱에서는 기존 EXO 공급자의 baseURL을 `http://127.0.0.1:8787/v1`로 설정한다. 기존에 52425로 직접 연결하던 클라이언트는 주소를 변경하기 전까지 게이트웨이를 거치지 않는다.
+
+## 실행 경계
+
+- [Rust 게이트웨이](backend/src/main.rs)는 GET /healthz, GET /v1/models, POST /v1/chat/completions만 제공한다. 서버 관리 API와 클라이언트 인증 헤더는 전달하지 않는다. 게이트웨이별로 한 번에 생성 한 건만 허용한다. 추가 요청에는 HTTP 429를 반환하고 대기열에 저장하지 않는다. 연결을 닫으면 진행 중인 스트림도 해제한다. 요청 본문은 최대 16 MiB다.
+- [요청 처리](backend/src/policy.rs)는 고유한 도구 이름 정렬, 동일 요청의 긴 스킬 중복 축소, 2,048토큰 요약 상한, Rust BM25 검색과 도구 결과 제한을 담당한다. 셸 출력에는 [Codex의 Rust 함수](token-budget/vendor/codex/ORIGIN)를 재사용한다. [Claude Code의 캐시 문서](https://code.claude.com/docs/en/prompt-caching)는 설계 참고 자료다.
+- [추론 노드](overlay/src/exo/worker/engines/mlx/cache.py)는 모델, 템플릿, KV 캐시와 SSM 상태, 토큰 단위 반복 감지와 취소를 담당한다. 캐시는 검증된 공통 토큰 안에서 지침 끝, 마지막 질문 전, 생성 직전 상태를 우선해 최대 세 지점을 저장한다. 짧은 요청 하나가 긴 캐시를 밀어내는 현상도 완화한다.
+- 기본 추론 모드에서는 토큰 예산 모듈과 Node 검색기를 불러오지 않는다. 기존 어댑터가 필요한 경우에만 별도 트리에서 `scripts/prepare.py --legacy-tools`, `scripts/build.sh`를 사용하고 실행 환경에 NEMOTRON_LEGACY_TOOLS=1을 설정한다. 이전 PyO3와 Context Mode FTS5 경로는 호환용으로 유지한다.
+
+## 배포
+
+[워크플로](.github/workflows/gateway.yml)는 main에 백엔드 관련 변경이 올라오면 GitHub 호스팅 ARM64에서 테스트하고, 모의 EXO로 스트리밍과 취소를 확인한 후에만 커밋 SHA와 latest 태그를 푸시한다. 모든 커밋에 이미지가 만들어지지는 않는다. 특정 빌드로 고정하려면 NEMOTRON_IMAGE에 `ghcr.io/zongseung/nemotron-agent@sha256:다이제스트`를 지정한 뒤 start를 실행한다. 로컬 소스는 이미지에 마운트되지 않는다.
 
 ## 구성
 
@@ -21,11 +55,11 @@ Mac mini 세 대에서 NVIDIA Nemotron Labs Cascade 3 30B A3B 4bit를 실행하�
 | [cluster.py](cluster.py) | Mac A가 B와 C 사이를 연결하는 3노드 실행기 |
 | [tests](tests) | 오프라인 회귀 테스트와 선택적 로컬 서버 검증 |
 
-## 준비
+## Mac mini 노드 준비
 
 이 프로젝트는 기존 EXO/MLX 실행 환경에 적용하는 소스 패키지다. 모델 가중치, 파이썬 배포본, 컴파일된 바이너리, SSH 키, 실제 IP와 대화 데이터를 포함하지 않는다. 세 노드 모두 같은 소스와 모델을 준비한다.
 
-테스트 환경은 macOS Apple Silicon, Python 3.13, MLX 0.31.2, mlx-lm 0.31.3, Transformers 5.3.0이다. EXO의 Python 의존성, 네이티브 exo_pyo3_bindings, 대시보드, Rust/Cargo가 필요하다. FTS5 경로는 Node.js 24.15 이상에서 검증했다. 소스 기준은 [EXO v1.0.71](https://github.com/exo-explore/exo/tree/v1.0.71)이다.
+테스트 환경은 macOS Apple Silicon, Python 3.13, MLX 0.31.2, mlx-lm 0.31.3, Transformers 5.3.0이다. EXO의 Python 의존성, 네이티브 exo_pyo3_bindings, 대시보드가 필요하다. 기본 추론 설치에 Cargo, Node, Docker는 필요하지 않다. 소스 기준은 [EXO v1.0.71](https://github.com/exo-explore/exo/tree/v1.0.71)이다.
 
 1. 기존 실행 환경의 Python을 `native/py/bin/python3.13`에 두고 Python 의존성을 `native/lm`, `native/early`, `native/base`에서 읽을 수 있도록 한다. 기존 환경을 연결할 때는 개별 폴더를 연결하고 실행 중인 EXO 소스와 빌드 출력은 분리한다.
 2. [Cascade 3 4bit](https://huggingface.co/mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit) 가중치를 각 노드의 `~/.exo/models/mlx-community--Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit`에 준비한다.
@@ -34,8 +68,6 @@ Mac mini 세 대에서 NVIDIA Nemotron Labs Cascade 3 30B A3B 4bit를 실행하�
 ```sh
 git clone --depth 1 --branch v1.0.71 https://github.com/exo-explore/exo.git ../exo-1.0.71
 python3 scripts/prepare.py ../exo-1.0.71
-./scripts/build.sh
-(cd token-budget && cargo test --locked)
 ./scripts/test.sh
 ```
 
@@ -55,7 +87,7 @@ API는 52425번 포트에 바인딩된다. 신뢰하는 사설망으로 접근�
 
 ## OpenCode
 
-설치된 버전에 맞게 [1.x 설정](opencode/exo-code.v1.json) 또는 [2.x 설정](opencode/exo-code.v2.json)의 EXO 공급자와 exo-code 에이전트를 기존 설정에 병합한다. 다른 장치에서는 baseURL의 루프백 주소를 사설 서버 주소로 바꾼다. 도구 검색은 허용하고 셸은 승인 요청으로 설정한다. 컨텍스트는 1,048,576토큰, 일반 입력 상한은 131,072토큰이다. 최대 컨텍스트 값이 가득 찬 상태의 메모리 적합성을 보장하지 않는다.
+설치된 버전에 맞게 [1.x 설정](opencode/exo-code.v1.json) 또는 [2.x 설정](opencode/exo-code.v2.json)의 EXO 공급자와 exo-code 에이전트를 기존 설정에 병합한다. 맥북에서 baseURL은 로컬 게이트웨이 주소로 유지한다. 도구 검색은 허용하고 셸은 승인 요청으로 설정한다. 컨텍스트는 1,048,576토큰, 일반 입력 상한은 131,072토큰이다. 최대 컨텍스트 값이 가득 찬 상태의 메모리 적합성을 보장하지 않는다.
 
 ## 실측 및 확인
 

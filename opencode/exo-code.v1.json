@@ -51,7 +51,7 @@
       "npm": "@ai-sdk/openai-compatible",
       "options": {
         "apiKey": "local",
-        "baseURL": "http://127.0.0.1:52425/v1",
+        "baseURL": "http://127.0.0.1:8787/v1",
         "timeout": 600000
       }
     }

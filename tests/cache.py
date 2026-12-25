@@ -3,8 +3,6 @@ import mlx.core as mx
 from mlx_lm.models.cache import ArraysCache,KVCache
 from exo.worker.engines.mlx import cache as c
 from exo.worker.engines.mlx.generator.generate import prefill
-from exo.api.tool_budget import _stable_inputs
-from types import SimpleNamespace
 
 def states(n):
     a=ArraysCache(1)
@@ -66,16 +64,3 @@ cache.add_kv_cache(tokens,states(2949),[snap(2816),snap(2949)])
 cache.add_kv_cache(tokens[:40],states(38),[snap(38)])
 assert len(cache.prompts[0])==40
 print("PASS: 3-state cap, rollback, shorter input, candidate fallback, exact/partial, pressure")
-class Task(SimpleNamespace):
-    def model_copy(self,update):
-        return Task(**(vars(self)|update))
-block='<skill_content name="test">'+'hello '*300+'</skill_content>'
-m=[dict(role='user',content=block+x) for x in [' first',' second']]
-tools=[dict(type='function',function={'name':name}) for name in ('read','glob')]
-t=Task(chat_template_messages=m,tools=tools)
-u=_stable_inputs(t)
-assert u.tools==tools[::-1] and t.tools==tools and u.chat_template_messages[0]==m[0]
-assert u.chat_template_messages[1]['content'].endswith(' second') and block not in u.chat_template_messages[1]['content']
-assert _stable_inputs(u)==u
-assert _stable_inputs(Task(chat_template_messages=[m[1]],tools=[])).chat_template_messages==[m[1]]
-print("PASS: permission-preserving ordering, skill arguments, idempotence and isolated requests")

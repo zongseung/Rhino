@@ -107,6 +107,9 @@ async def test_response_lifecycle():
 
 
 if __name__ == '__main__':
+    import sys
+    assert "exo.api.tool_budget" not in sys.modules
+    assert "exo.api.exo_tool_budget" not in sys.modules
     test_queued_cancel()
     anyio.run(test_response_lifecycle)
     print('Early disconnect, terminal response finalization, and cancelled queue cleanup passed')
