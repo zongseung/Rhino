@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """EXO 1.0.71 • Cascade 3 • B → A → C"""
-import json,sys,time,urllib.request as http,urllib.parse as url,urllib.error
+import json,sys,time,urllib.request as http,urllib.error
 BASE='http://127.0.0.1:52425'
 MODEL='mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit'
 import os,subprocess,re
@@ -49,13 +49,18 @@ def bridge(port):
             for x in (b,c):
                 x.settimeout(None)
                 x.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
+                # A link that drops silently ends the ring after about 80 s, not never.
+                x.setsockopt(socket.SOL_SOCKET,socket.SO_KEEPALIVE,1)
+                x.setsockopt(socket.IPPROTO_TCP,0x10,20) # TCP_KEEPALIVE, unnamed before Python 3.10
+                x.setsockopt(socket.IPPROTO_TCP,socket.TCP_KEEPINTVL,10)
+                x.setsockopt(socket.IPPROTO_TCP,socket.TCP_KEEPCNT,6)
             def pump(src,dst):
                 try:
                     while True:
                         data=src.recv(262144)
                         if not data:break
                         dst.sendall(data)
-                except OSError:pass
+                except OSError as e:print('링 연결 끊김',port,e,flush=True)
                 finally:
                     for x in (src,dst):
                         try:x.shutdown(socket.SHUT_RDWR)
@@ -118,7 +123,7 @@ def cluster():
                 state=api('/state')
                 if state.get('nodeNetwork'):break
             except urllib.error.URLError:pass
-        else:raise RuntimeError('Mac A에서 EXO가 시작되지 않았습니다.')
+        else:raise RuntimeError('Mac A에서 EXO가 시작되지 않았습니다. native.log를 확인하세요.')
     def addresses(s):
         return {x['ipAddress']:k for k,v in s['nodeNetwork'].items() for x in v['interfaces'] if x['ipAddress'] in (B_IP, AB_IP, C_IP, AC_IP)}
     global B_IP,AB_IP,C_IP,AC_IP
@@ -137,7 +142,7 @@ def cluster():
         if len(state.get('nodeMemory',{}))==3 and (state['instances'] or sum(any('DownloadCompleted' in x and MODEL in str(x) for x in v) for v in state['downloads'].values())==3):return state
         time.sleep(1)
         state=api('/state')
-    raise RuntimeError('세 Mac의 연결이나 모델 준비가 완료되지 않았습니다.')
+    raise RuntimeError('세 Mac의 연결이나 모델 준비가 완료되지 않았습니다. 각 Mac의 native.log를 확인하세요.')
 
 def ready(preview=False):
     state=api('/state') if preview else cluster()
@@ -150,7 +155,7 @@ def ready(preview=False):
         with open(logpath,'ab') as f:
             child=subprocess.Popen([sys.executable,os.path.realpath(__file__),'--relay',str(plan['MlxRingInstance']['ephemeralPort'])],stdin=subprocess.DEVNULL,stdout=f,stderr=f,start_new_session=True)
         time.sleep(1.5)
-        if child.poll() is not None:raise RuntimeError('Thunderbolt 연결을 준비할 수 없습니다.')
+        if child.poll() is not None:raise RuntimeError('Thunderbolt 연결을 준비할 수 없습니다. bridge.log를 확인하세요.')
         api('/instance',dict(instance=plan))
     prev=None
     for i in range(180):
