@@ -241,7 +241,7 @@ impl<'a> Page<'a> {
         &self,
         query: &str,
         mut count: impl FnMut(&str) -> Result<usize, E>,
-    ) -> Result<Option<(String, usize)>, E> {
+    ) -> Result<Option<String>, E> {
         let mut ids = BTreeSet::new();
         let mut best = None;
         let ranked = self.ranked(query);
@@ -263,7 +263,7 @@ impl<'a> Page<'a> {
                 }
                 continue;
             }
-            best = Some((s, used));
+            best = Some(s);
             if ids.len() == 6 || target - used < 32 {
                 break;
             }

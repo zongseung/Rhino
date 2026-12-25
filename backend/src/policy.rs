@@ -24,7 +24,7 @@ fn limit(
     let count = |v: &str| tok.encode(v, false).map(|t| t.len());
     if tool == "read" && !query.is_empty() {
         if let Some(page) = search::Page::parse(text) {
-            if let Some((part, _)) = page.select(query, count)? {
+            if let Some(part) = page.select(query, count)? {
                 return Ok(Some(part));
             }
         }

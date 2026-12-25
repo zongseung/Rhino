@@ -14,9 +14,9 @@ use axum::{
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    BoxError, Json, Router,
 };
-use futures_util::StreamExt;
+use futures_util::{stream::poll_fn, Stream, StreamExt};
 use serde_json::{json, Value};
 use std::{
     env,
@@ -26,7 +26,12 @@ use std::{
     time::Duration,
 };
 use tokenizers::Tokenizer;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{
+    mpsc::{self, error::SendTimeoutError},
+    OwnedSemaphorePermit, Semaphore,
+};
+
+const CLIENT_STALL: Duration = Duration::from_secs(60);
 
 #[derive(Clone)]
 struct App {
@@ -71,21 +76,15 @@ async fn forward(req: reqwest::RequestBuilder, permit: Option<OwnedSemaphorePerm
     };
     let status = res.status();
     let headers = res.headers().clone();
-    let mut stream = res.bytes_stream();
-    // Dropping the downstream body cancels the upstream read and releases the
-    // slot, including if the client leaves before receiving the first byte.
-    let body = async_stream::stream! {
-        let _slot = permit;
-        while let Some(chunk) = stream.next().await {
-            // The status is already sent, so only the log can name this cause.
-            yield chunk.map_err(|e| {
-                let e = e.without_url();
-                log("EXO reply was cut off", &e);
-                e
-            });
-        }
-    };
-    let mut out = (status, Body::from_stream(body)).into_response();
+    let stream = res.bytes_stream().map(|chunk| {
+        // The status is already sent, so only the log can name this cause.
+        chunk.map_err(|e| {
+            let e = e.without_url();
+            log("EXO reply was cut off", &e);
+            e.into()
+        })
+    });
+    let mut out = (status, relay(stream, permit)).into_response();
     for key in [
         header::CONTENT_TYPE,
         header::CACHE_CONTROL,
@@ -96,6 +95,43 @@ async fn forward(req: reqwest::RequestBuilder, permit: Option<OwnedSemaphorePerm
         }
     }
     out
+}
+
+// Reads EXO in its own task: a client that keeps the connection open but stops
+// reading never polls the body, so the body cannot be what releases the slot.
+fn relay(
+    mut stream: impl Stream<Item = Result<Bytes, BoxError>> + Send + Unpin + 'static,
+    permit: Option<OwnedSemaphorePermit>,
+) -> Body {
+    let (tx, mut rx) = mpsc::channel(16);
+    tokio::spawn(async move {
+        let _slot = permit;
+        // Room kept for the error, so a cancelled reply never looks complete.
+        let Ok(last) = tx.clone().reserve_owned().await else {
+            return;
+        };
+        loop {
+            let chunk = tokio::select! {
+                // The client left, possibly before the first byte.
+                _ = tx.closed() => return,
+                chunk = stream.next() => match chunk {
+                    Some(chunk) => chunk,
+                    None => return,
+                },
+            };
+            match tx.send_timeout(chunk, CLIENT_STALL).await {
+                Ok(()) => {}
+                Err(SendTimeoutError::Closed(_)) => return,
+                Err(SendTimeoutError::Timeout(_)) => {
+                    let message = "The client stopped reading; request cancelled";
+                    eprintln!("{message}");
+                    last.send(Err(message.into()));
+                    return;
+                }
+            }
+        }
+    });
+    Body::from_stream(poll_fn(move |cx| rx.poll_recv(cx)))
 }
 
 async fn models(State(app): State<App>) -> Response {
@@ -148,6 +184,10 @@ async fn chat(State(app): State<App>, body: Bytes) -> Response {
     .await
 }
 
+fn setting(name: &str) -> Result<String, String> {
+    env::var(name).map_err(|e| format!("{name}: {e}"))
+}
+
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     // The default hook prints the panic message, which can quote request text.
@@ -156,7 +196,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             eprintln!("Gateway panicked at {at}");
         }
     }));
-    let upstream = reqwest::Url::parse(&env::var("EXO_ORIGIN")?)?;
+    let upstream = reqwest::Url::parse(&setting("EXO_ORIGIN")?)?;
     if upstream.scheme() != "http"
         || upstream.host_str().is_none()
         || !upstream.username().is_empty()
@@ -167,7 +207,9 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     {
         return Err("Set EXO_ORIGIN to a private HTTP origin without /v1 or credentials".into());
     }
-    let tokenizer = Tokenizer::from_file(env::var("TOKENIZER_PATH")?)?;
+    let path = setting("TOKENIZER_PATH")?;
+    let tokenizer =
+        Tokenizer::from_file(&path).map_err(|e| format!("Cannot load tokenizer {path}: {e}"))?;
     let state = App {
         origin: upstream.origin().ascii_serialization(),
         http: reqwest::Client::builder()
@@ -192,4 +234,32 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     eprintln!("Nemotron-agent listening on {}", listener.local_addr()?);
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::stream::{pending, repeat_with};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_stops_reading_releases_the_slot() {
+        let slot = Arc::new(Semaphore::new(1));
+        let permit = slot.clone().try_acquire_owned().ok();
+        let body = relay(repeat_with(|| Ok(Bytes::from_static(b"x"))), permit);
+        tokio::time::sleep(CLIENT_STALL / 2).await;
+        assert_eq!(slot.available_permits(), 0);
+        tokio::time::sleep(CLIENT_STALL).await;
+        assert_eq!(slot.available_permits(), 1);
+        // The unread rest must end in an error, not look like a finished reply.
+        assert!(axum::body::to_bytes(body, usize::MAX).await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_leaves_before_the_first_byte_releases_the_slot() {
+        let slot = Arc::new(Semaphore::new(1));
+        let permit = slot.clone().try_acquire_owned().ok();
+        drop(relay(pending(), permit));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(slot.available_permits(), 1);
+    }
 }
