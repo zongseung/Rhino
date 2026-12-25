@@ -18,7 +18,13 @@ use axum::{
 };
 use futures_util::StreamExt;
 use serde_json::{json, Value};
-use std::{env, sync::Arc, time::Duration};
+use std::{
+    env,
+    error::Error,
+    iter::successors,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 use tokenizers::Tokenizer;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -28,6 +34,7 @@ struct App {
     http: reqwest::Client,
     tokenizer: Arc<Tokenizer>,
     slot: Arc<Semaphore>,
+    cache: Arc<Mutex<policy::Cache>>,
 }
 
 fn error(status: StatusCode, message: &str) -> Response {
@@ -38,9 +45,29 @@ fn error(status: StatusCode, message: &str) -> Response {
         .into_response()
 }
 
+// Display only: Debug output can include the EXO address.
+fn log(message: &str, cause: &(dyn Error + 'static)) {
+    let chain: String = successors(Some(cause), |&e| e.source())
+        .map(|e| format!(": {e}"))
+        .collect();
+    eprintln!("{message}{chain}");
+}
+
 async fn forward(req: reqwest::RequestBuilder, permit: Option<OwnedSemaphorePermit>) -> Response {
-    let Ok(res) = req.send().await else {
-        return error(StatusCode::BAD_GATEWAY, "EXO unreachable");
+    let res = match req.send().await {
+        Ok(res) => res,
+        Err(e) => {
+            // A connect timeout is both, so check the connection first.
+            let (status, message) = if e.is_connect() {
+                (StatusCode::BAD_GATEWAY, "Cannot connect to EXO")
+            } else if e.is_timeout() {
+                (StatusCode::GATEWAY_TIMEOUT, "EXO timed out")
+            } else {
+                (StatusCode::BAD_GATEWAY, "EXO reply was cut off or invalid")
+            };
+            log(message, &e.without_url());
+            return error(status, message);
+        }
     };
     let status = res.status();
     let headers = res.headers().clone();
@@ -50,7 +77,12 @@ async fn forward(req: reqwest::RequestBuilder, permit: Option<OwnedSemaphorePerm
     let body = async_stream::stream! {
         let _slot = permit;
         while let Some(chunk) = stream.next().await {
-            yield chunk;
+            // The status is already sent, so only the log can name this cause.
+            yield chunk.map_err(|e| {
+                let e = e.without_url();
+                log("EXO reply was cut off", &e);
+                e
+            });
         }
     };
     let mut out = (status, Body::from_stream(body)).into_response();
@@ -78,21 +110,33 @@ async fn chat(State(app): State<App>, body: Bytes) -> Response {
             .insert(header::RETRY_AFTER, "3".parse().unwrap());
         return response;
     };
-    let tok = app.tokenizer;
     let processed = tokio::task::spawn_blocking(move || {
-        let mut input: Value = serde_json::from_slice(&body).ok()?;
+        let Ok(mut input) = serde_json::from_slice::<Value>(&body) else {
+            return Ok(None);
+        };
         if !input["model"].is_string() || !input["messages"].is_array() {
-            return None;
+            return Ok(None);
         }
-        policy::prepare(&mut input, &tok).ok()?;
-        Some(input)
+        // A panic leaves only whole entries behind, so a poisoned cache is usable.
+        let mut cache = app.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        policy::prepare(&mut input, &app.tokenizer, &mut cache).map(|()| Some(input))
     })
     .await;
-    let Ok(Some(input)) = processed else {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "Invalid chat payload or tool output",
-        );
+    let failed = "Gateway could not prepare the request; see the gateway log";
+    let input = match processed {
+        Ok(Ok(Some(input))) => input,
+        Ok(Ok(None)) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "Invalid JSON, or model or messages missing",
+            )
+        }
+        Ok(Err(e)) => {
+            log(failed, &*e);
+            return error(StatusCode::INTERNAL_SERVER_ERROR, failed);
+        }
+        // The panic hook has already logged where.
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, failed),
     };
     // Do not forward client credentials, cookies, arbitrary paths or host headers.
     forward(
@@ -105,7 +149,13 @@ async fn chat(State(app): State<App>, body: Bytes) -> Response {
 }
 
 #[tokio::main(worker_threads = 2)]
-async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
+    // The default hook prints the panic message, which can quote request text.
+    std::panic::set_hook(Box::new(|info| {
+        if let Some(at) = info.location() {
+            eprintln!("Gateway panicked at {at}");
+        }
+    }));
     let upstream = reqwest::Url::parse(&env::var("EXO_ORIGIN")?)?;
     if upstream.scheme() != "http"
         || upstream.host_str().is_none()
@@ -128,6 +178,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .build()?,
         slot: Arc::new(Semaphore::new(1)),
         tokenizer: Arc::new(tokenizer),
+        cache: Arc::default(),
     };
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))

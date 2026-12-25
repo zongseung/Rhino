@@ -35,7 +35,8 @@ class Engine(BaseHTTPRequestHandler):
 
 def request(path, data=None):
     c=http.client.HTTPConnection("127.0.0.1",8787,timeout=5)
-    c.request("POST" if data else "GET",path,json.dumps(data) if data else None,
+    body=json.dumps(data) if isinstance(data,dict) else data
+    c.request("POST" if data else "GET",path,body,
               {"Authorization":"Bearer dummy","Content-Type":"application/json","Connection":"close"})
     return c.getresponse()
 
@@ -50,6 +51,7 @@ with ThreadingHTTPServer(("127.0.0.1",18295), Engine) as engine:
         time.sleep(.25)
     assert request("/v1/models").read()==b'{"data":[]}'
     assert request("/state").status==404
+    assert request("/v1/chat/completions","{").status==400
     payload=dict(model="mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",stream=True,
         max_tokens=8192,messages=[
             dict(role="user",content="review"),
@@ -68,4 +70,6 @@ with ThreadingHTTPServer(("127.0.0.1",18295), Engine) as engine:
     last=request("/v1/chat/completions",payload)
     assert last.status==200 and b'[DONE]' in last.read()
     engine.shutdown()
-print("PASS stream, tool budget, summary, isolation, backpressure and disconnect")
+down=request("/v1/chat/completions",payload)
+assert down.status==502 and b"Cannot connect to EXO" in down.read()
+print("PASS stream, tool budget, summary, isolation, backpressure, disconnect and errors")

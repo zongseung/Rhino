@@ -1,7 +1,12 @@
 use crate::{codex_truncate, common, search};
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use tokenizers::Tokenizer;
+
+/// limit() results by exact (tool, text, query), so a hash collision cannot swap content.
+// ponytail: holds the latest request with tool results only, so interleaved
+// sessions evict each other. Keep one per session if that becomes common.
+pub type Cache = HashMap<(String, String, String), Option<String>>;
 
 fn limit(
     tok: &Tokenizer,
@@ -100,7 +105,7 @@ fn cap_summary(input: &mut Value) {
     }
 }
 
-pub fn prepare(input: &mut Value, tok: &Tokenizer) -> tokenizers::Result<()> {
+pub fn prepare(input: &mut Value, tok: &Tokenizer, cache: &mut Cache) -> tokenizers::Result<()> {
     if !input["model"]
         .as_str()
         .unwrap_or("")
@@ -114,6 +119,7 @@ pub fn prepare(input: &mut Value, tok: &Tokenizer) -> tokenizers::Result<()> {
     let mut query = String::new();
     let mut calls = HashMap::new();
     let mut skills = HashMap::<String, usize>::new();
+    let mut used = Cache::new();
     for (i, m) in input["messages"]
         .as_array_mut()
         .unwrap()
@@ -183,13 +189,27 @@ pub fn prepare(input: &mut Value, tok: &Tokenizer) -> tokenizers::Result<()> {
                     (m["name"].as_str().unwrap_or("").to_owned(), String::new())
                 });
                 if let Some(text) = m["content"].as_str() {
-                    if let Some(part) = limit(tok, &tool, text, &intent)? {
-                        m["content"] = part.into()
+                    let part = match used.entry((tool, text.to_owned(), intent)) {
+                        Entry::Occupied(e) => e.into_mut(),
+                        Entry::Vacant(e) => {
+                            let (tool, text, query) = e.key();
+                            let part = match cache.remove(e.key()) {
+                                Some(part) => part,
+                                None => limit(tok, tool, text, query)?,
+                            };
+                            e.insert(part)
+                        }
+                    };
+                    if let Some(part) = part {
+                        m["content"] = part.clone().into()
                     }
                 }
             }
             _ => {}
         }
+    }
+    if !used.is_empty() {
+        *cache = used
     }
     Ok(())
 }
@@ -200,16 +220,20 @@ mod tests {
     use serde_json::json;
 
     // One token per word or punctuation run. The real tokenizer is a download.
-    fn run(messages: Value, tools: Value) -> Value {
-        let tok = Tokenizer::from_bytes(
+    fn tokenizer(vocab: Value) -> Tokenizer {
+        Tokenizer::from_bytes(
             json!({"version":"1.0","added_tokens":[],"pre_tokenizer":{"type":"Whitespace"},
-                "model":{"type":"WordLevel","vocab":{"[UNK]":0},"unk_token":"[UNK]"}})
+                "model":{"type":"WordLevel","vocab":vocab,"unk_token":"[UNK]"}})
             .to_string(),
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    fn run(messages: Value, tools: Value) -> Value {
+        let tok = tokenizer(json!({"[UNK]":0}));
         let mut input = json!({"model":"mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
             "messages":messages,"tools":tools});
-        prepare(&mut input, &tok).unwrap();
+        prepare(&mut input, &tok, &mut Cache::new()).unwrap();
         input
     }
 
@@ -275,5 +299,33 @@ mod tests {
         let paged = read(r#"{"offset":1,"limit":420}"#);
         assert!(paged.contains("\n1: ") && paged.contains("Continue with offset: "));
         assert!(!paged.contains("CacheInvalidation"));
+    }
+
+    #[test]
+    fn repeated_tool_results_are_not_tokenized_again() {
+        let model = "nemotron-labs-cascade-3-30b-a3b";
+        let results = |word: &str| {
+            json!({"model":model,"messages":[
+                {"role":"tool","name":"bash","content":word.repeat(3000)},
+                {"role":"tool","name":"grep","content":word}]})
+        };
+        let tok = tokenizer(json!({"[UNK]":0}));
+        let mut cache = Cache::new();
+        let mut first = results("a ");
+        prepare(&mut first, &tok, &mut cache).unwrap();
+        assert_ne!(first, results("a "));
+
+        // Every encode fails without [UNK], so only remembered results can pass.
+        let broken = tokenizer(json!({}));
+        let mut title = json!({"model":model,"messages":[{"role":"user","content":"title"}]});
+        prepare(&mut title, &broken, &mut cache).unwrap();
+        let mut again = results("a ");
+        prepare(&mut again, &broken, &mut cache).unwrap();
+        assert_eq!(again, first);
+
+        // The next request with tool results drops what it did not use.
+        prepare(&mut results("b "), &tok, &mut cache).unwrap();
+        assert!(prepare(&mut results("a "), &broken, &mut cache).is_err());
+        assert_eq!(cache.len(), 2);
     }
 }
