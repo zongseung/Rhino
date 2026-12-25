@@ -193,3 +193,87 @@ pub fn prepare(input: &mut Value, tok: &Tokenizer) -> tokenizers::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // One token per word or punctuation run. The real tokenizer is a download.
+    fn run(messages: Value, tools: Value) -> Value {
+        let tok = Tokenizer::from_bytes(
+            json!({"version":"1.0","added_tokens":[],"pre_tokenizer":{"type":"Whitespace"},
+                "model":{"type":"WordLevel","vocab":{"[UNK]":0},"unk_token":"[UNK]"}})
+            .to_string(),
+        )
+        .unwrap();
+        let mut input = json!({"model":"mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+            "messages":messages,"tools":tools});
+        prepare(&mut input, &tok).unwrap();
+        input
+    }
+
+    #[test]
+    fn sorts_only_uniquely_named_tools() {
+        let tools = |names: &[&str]| -> Value {
+            names
+                .iter()
+                .map(|n| json!({"type":"function","function":{"name":n}}))
+                .collect()
+        };
+        let sorted = run(json!([]), tools(&["read", "bash", "glob"]));
+        assert_eq!(sorted["tools"], tools(&["bash", "glob", "read"]));
+        let duplicate = tools(&["read", "bash", "read"]);
+        assert_eq!(run(json!([]), duplicate.clone())["tools"], duplicate);
+    }
+
+    #[test]
+    fn folds_only_an_identical_repeated_skill() {
+        let skill = |body: &str| {
+            format!(
+                "<skill_content name=\"x\">{}</skill_content>",
+                body.repeat(300)
+            )
+        };
+        let user = |text: String| json!({"role":"user","content":text});
+        let first = user(skill("hello ") + " first");
+        let other = user(skill("other ") + " third");
+        let out = run(
+            json!([first, user(skill("hello ") + " second"), other]),
+            Value::Null,
+        );
+        assert_eq!(out["messages"][0], first);
+        assert_eq!(
+            out["messages"][1]["content"],
+            "<skill_content name=\"x\">Use the identical skill instructions in message 1 above.</skill_content> second"
+        );
+        assert_eq!(out["messages"][2], other);
+    }
+
+    #[test]
+    fn read_searches_unless_a_range_was_requested() {
+        let page = (1..=420).fold("Read file a.txt, lines 1-420".to_owned(), |s, i| {
+            let line = if i == 386 {
+                "CacheInvalidation schedule for alpha"
+            } else {
+                "placeholder sample repeated text"
+            };
+            format!("{s}\n{i}: {line}")
+        });
+        let read = |args: &str| {
+            let out = run(
+                json!([{"role":"user","content":"where is CacheInvalidation?"},
+                    {"role":"assistant","tool_calls":[{"id":"c","function":{"name":"read","arguments":args}}]},
+                    {"role":"tool","tool_call_id":"c","content":page}]),
+                Value::Null,
+            );
+            out["messages"][2]["content"].as_str().unwrap().to_owned()
+        };
+        let found = read("{}");
+        assert!(found.contains("\n386: CacheInvalidation schedule for alpha\n"));
+        assert!(!found.contains("\n1: "));
+        let paged = read(r#"{"offset":1,"limit":420}"#);
+        assert!(paged.contains("\n1: ") && paged.contains("Continue with offset: "));
+        assert!(!paged.contains("CacheInvalidation"));
+    }
+}
