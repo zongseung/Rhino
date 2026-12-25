@@ -1,4 +1,4 @@
-name: MacBook gateway
+name: Gateway
 on:
   workflow_dispatch:
   push:
