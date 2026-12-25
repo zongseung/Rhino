@@ -53,7 +53,7 @@ with ThreadingHTTPServer(("127.0.0.1",18295), Engine) as engine:
     assert request("/state").status==404
     assert request("/v1/chat/completions","{").status==400
     payload=dict(model="mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",stream=True,
-        max_tokens=8192,messages=[
+        max_completion_tokens=8192,messages=[
             dict(role="user",content="review"),
             dict(role="assistant",tool_calls=[dict(id="c",function=dict(name="bash",arguments="{}"))]),
             dict(role="tool",tool_call_id="c",content="START "+"한글 example "*5000+" END"),

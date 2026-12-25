@@ -96,12 +96,11 @@ fn cap_summary(input: &mut Value) {
             .iter()
             .all(|s| prompt.contains(*s))
     {
-        let key = if input.get("max_completion_tokens").is_some() {
-            "max_completion_tokens"
-        } else {
-            "max_tokens"
-        };
-        input[key] = input[key].as_u64().unwrap_or(2048).min(2048).into();
+        input["max_tokens"] = input["max_tokens"]
+            .as_u64()
+            .unwrap_or(2048)
+            .min(2048)
+            .into();
     }
 }
 
@@ -113,6 +112,13 @@ pub fn prepare(input: &mut Value, tok: &Tokenizer, cache: &mut Cache) -> tokeniz
         .contains("nemotron-labs-cascade-3-30b-a3b")
     {
         return Ok(());
+    }
+    // EXO reads only max_tokens and silently ignores the newer name.
+    if let Some(limit) = input
+        .as_object_mut()
+        .and_then(|o| o.remove("max_completion_tokens"))
+    {
+        input["max_tokens"] = limit;
     }
     sort_tools(input);
     cap_summary(input);
@@ -249,6 +255,23 @@ mod tests {
         assert_eq!(sorted["tools"], tools(&["bash", "glob", "read"]));
         let duplicate = tools(&["read", "bash", "read"]);
         assert_eq!(run(json!([]), duplicate.clone())["tools"], duplicate);
+    }
+
+    #[test]
+    fn passes_the_output_limit_under_the_name_exo_reads() {
+        let limit = |text: &str| {
+            let mut input = json!({"model":"mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
+                "max_completion_tokens":8192,"messages":[{"role":"user","content":text}]});
+            let tok = tokenizer(json!({"[UNK]":0}));
+            prepare(&mut input, &tok, &mut Cache::new()).unwrap();
+            assert!(input.get("max_completion_tokens").is_none());
+            input["max_tokens"].clone()
+        };
+        assert_eq!(limit("hello"), 8192);
+        assert_eq!(
+            limit("<template>\n## Objective\n## Next Move\n</template>"),
+            2048
+        );
     }
 
     #[test]
