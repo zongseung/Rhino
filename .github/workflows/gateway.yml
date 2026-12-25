@@ -46,3 +46,37 @@ jobs:
           docker push "$IMAGE:$GITHUB_SHA"
           docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
           docker push "$IMAGE:latest"
+  macos:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and run Rust tests on Apple Silicon
+        run: |
+          cargo test --locked --manifest-path backend/Cargo.toml
+          cargo build --release --locked --manifest-path backend/Cargo.toml
+      - name: Exercise streaming with a mock engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/tokenizer.sh
+          BIND=127.0.0.1:8787 EXO_ORIGIN=http://127.0.0.1:18295 TOKENIZER_PATH=.cache/tokenizer.json \
+            backend/target/release/nemotron-agent &
+          gateway=$!
+          trap 'kill "$gateway"' EXIT
+          python3 backend/tests/smoke.py
+      - name: Publish tested binary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir dist
+          cp backend/target/release/nemotron-agent dist/nemotron-agent-macos-arm64
+          cd dist
+          shasum -a 256 nemotron-agent-macos-arm64 > nemotron-agent-macos-arm64.sha256
+          gh release create "gateway-${GITHUB_SHA::12}" nemotron-agent-macos-arm64* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Gateway ${GITHUB_SHA::12}" --notes 'Tested macOS ARM64 gateway for Mac mini A.' --latest

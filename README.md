@@ -1,17 +1,35 @@
 # Nemotron-agent
 
-맥북에서 Rust 게이트웨이를 개발하고 Mac mini 세 대에서 EXO v1.0.71과 NVIDIA Nemotron Labs Cascade 3 30B A3B 4bit를 실행한다. 맥북에서 코드를 바꾸거나 이미지를 교체해도 추론 노드를 다시 시작할 필요가 없다.
+Mac mini 세 대에서 EXO v1.0.71과 NVIDIA Nemotron Labs Cascade 3 30B A3B 4bit를 실행하고, Mac mini A의 Rust 게이트웨이로 OpenCode 요청을 받는다. 맥북에서는 코드를 개발하고 OpenCode를 실행한다. 게이트웨이를 바꿔도 추론 노드를 다시 시작할 필요가 없다.
 
 ```text
-MacBook     OpenCode → 127.0.0.1:8787/v1 → Rust gateway
-                                             │ private network
-Mac mini A                                   └── EXO :52425/v1
-                                                  B → A → C · MLX / Metal
+MacBook     OpenCode
+               │ private network
+Mac mini A     └→ Rust gateway :8787/v1 → EXO :52425/v1
+                                             B → A → C · MLX / Metal
 ```
 
-## 맥북에서 시작
+## Mac mini A에서 게이트웨이 실행
 
-Apple Silicon 맥북에 Docker Desktop과 Git이 필요하다. 아래 예시의 주소를 사설망에서 연결 가능한 Mac mini A의 주소로 교체한다. 끝에 /v1을 붙이지 않는다.
+Docker와 Rust가 필요 없다. A의 저장소 루트에서 A의 사설망 주소를 지정해 실행한다. 스크립트가 GitHub Actions에서 테스트한 [macOS ARM64 실행 파일](https://github.com/zongseung/Nemotron-agent/releases/latest)을 받아 SHA-256을 확인하고, 지정한 주소에서만 요청을 받는다.
+
+```sh
+./scripts/macmini.sh start YOUR-PRIVATE-A-ADDRESS
+```
+
+그다음 맥북 OpenCode 설정에서 EXO 공급자의 baseURL을 `http://YOUR-PRIVATE-A-ADDRESS:8787/v1`로 바꾼다. 52425로 직접 연결하면 도구 결과를 줄이지 않고 동시 요청도 제한하지 않는다.
+
+| 명령 | 동작 |
+|---|---|
+| `./scripts/macmini.sh start` | 최신 버전을 받아 다시 시작. 주소는 처음 지정한 값을 쓴다. |
+| `./scripts/macmini.sh check` | 게이트웨이와 EXO 모델 목록 확인 |
+| `./scripts/macmini.sh stop` | 게이트웨이만 중지. EXO는 계속 실행된다. |
+
+A를 재부팅하면 EXO와 게이트웨이를 다시 시작해야 한다. 오류 원인은 `gateway.log`에 기록된다. 게이트웨이에는 로그인 기능이 없으므로 신뢰하는 사설망에서만 사용한다.
+
+## 맥북에서 게이트웨이 실행 (선택)
+
+게이트웨이를 개발하거나 A에 설치하지 않을 때 사용한다. Apple Silicon 맥북에 Docker Desktop과 Git이 필요하다. 아래 예시의 주소를 사설망에서 연결 가능한 Mac mini A의 주소로 교체한다. 끝에 /v1을 붙이지 않는다.
 
 ```sh
 git clone https://github.com/zongseung/Nemotron-agent.git
@@ -40,7 +58,7 @@ OpenCode CLI를 사용하는 경우 작업할 프로젝트 폴더에서 `~/Devel
 
 ## 배포
 
-[워크플로](.github/workflows/gateway.yml)는 main에 백엔드 관련 변경이 올라오면 GitHub 호스팅 ARM64에서 테스트하고, 모의 EXO로 스트리밍과 취소를 확인한 후에만 커밋 SHA와 latest 태그를 푸시한다. 모든 커밋에 이미지가 만들어지지는 않는다. 특정 빌드로 고정하려면 NEMOTRON_IMAGE에 `ghcr.io/zongseung/nemotron-agent@sha256:다이제스트`를 지정한 뒤 start를 실행한다. 로컬 소스는 이미지에 마운트되지 않는다.
+[워크플로](.github/workflows/gateway.yml)는 main에 백엔드 관련 변경이 올라오면 GitHub 호스팅 ARM64에서 테스트하고, 모의 EXO로 스트리밍과 취소를 확인한 후에만 배포한다. Linux 이미지는 GHCR에 커밋 SHA와 latest 태그로, Mac mini용 실행 파일은 GitHub Releases에 올린다. 모든 커밋이 배포되지는 않는다. 특정 빌드로 고정하려면 NEMOTRON_IMAGE에 `ghcr.io/zongseung/nemotron-agent@sha256:다이제스트`를 지정한 뒤 start를 실행한다. 로컬 소스는 이미지에 마운트되지 않는다.
 
 ## 구성
 
@@ -85,7 +103,7 @@ API는 52425번 포트에 바인딩된다. 신뢰하는 사설망으로 접근�
 
 ## OpenCode
 
-설치된 버전에 맞게 [1.x 설정](opencode/exo-code.v1.json) 또는 [2.x 설정](opencode/exo-code.v2.json)의 EXO 공급자와 exo-code 에이전트를 기존 설정에 병합한다. 맥북에서 baseURL은 로컬 게이트웨이 주소로 유지한다. 도구 검색은 허용하고 셸은 승인 요청으로 설정한다. 컨텍스트는 1,048,576토큰, 일반 입력 상한은 131,072토큰이다. 최대 컨텍스트 값이 가득 찬 상태의 메모리 적합성을 보장하지 않는다.
+설치된 버전에 맞게 [1.x 설정](opencode/exo-code.v1.json) 또는 [2.x 설정](opencode/exo-code.v2.json)의 EXO 공급자와 exo-code 에이전트를 기존 설정에 병합한다. baseURL은 사용하는 게이트웨이의 주소로 지정한다. 도구 검색은 허용하고 셸은 승인 요청으로 설정한다. 컨텍스트는 1,048,576토큰, 일반 입력 상한은 131,072토큰이다. 최대 컨텍스트 값이 가득 찬 상태의 메모리 적합성을 보장하지 않는다.
 
 ## 실측 및 확인
 
