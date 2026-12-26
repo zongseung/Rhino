@@ -36,7 +36,15 @@ PY
 fi
 
 # Same scripts and patch everywhere, before anything is stopped.
-[[ $1 == cascade ]] || for mac in B C; do on "$mac" 'git -C ~/exo-custom-agent pull -q'; done
+if [[ $1 == qwen4 ]]; then
+    for mac in B C; do on "$mac" 'git -C ~/exo-custom-agent pull -q'; done
+    echo 'Checking the model files. The first time this downloads 35 GB; what runs now keeps running.'
+    ./exo.sh fetch
+    for mac in B C; do
+        echo "Mac $mac: copying what is missing from Mac A"
+        rsync -a --partial -e "ssh -F $conf" home/models/*oQ4e-mtp "$mac:exo-custom-agent/qwen4/home/models/"
+    done
+fi
 # Whichever EXO holds the API port, Cascade's or this one. Wait for the process and not only
 # for the port: it closes the port seconds before it ends, and a start in between is refused.
 stop='pids=$(lsof -nP -tiTCP:52425 -sTCP:LISTEN) || exit 0

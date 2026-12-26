@@ -48,6 +48,56 @@ index 00000000..6646d8bd
 +min_p = 0.0
 +repetition_penalty = 1.0
 +presence_penalty = 1.5
+diff --git a/resources/inference_model_cards/qwen3/mlx-community--Qwen4-35B-A3B-oQ4e-mtp.toml b/resources/inference_model_cards/qwen3/mlx-community--Qwen4-35B-A3B-oQ4e-mtp.toml
+new file mode 100644
+index 00000000..20f5481e
+--- /dev/null
++++ b/resources/inference_model_cards/qwen3/mlx-community--Qwen4-35B-A3B-oQ4e-mtp.toml
+@@ -0,0 +1,44 @@
++model_id = "mlx-community/Qwen4-35B-A3B-oQ4e-mtp"
++n_layers = 40
++hidden_size = 2048
++num_key_value_heads = 2
++supports_tensor = true
++tasks = ["TextGeneration"]
++family = "qwen"
++model_type = "qwen4_moe"
++quantization = "4bit"
++base_model = "Qwen4 35B A3B"
++capabilities = ["text", "thinking", "thinking_toggle", "vision"]
++reasoning_dialect = "post_last_user"
++context_length = 262144
++backends = ["MlxMetal"]
++# The hashed n-gram table (12.8 GB) stays in the downloaded files: its rows are read
++# while running.
++[storage_size]
++in_bytes = 35215477491
++[memory_size]
++in_bytes = 21923198968
++
++# Named here because exo otherwise finds it only in an already downloaded config.json, and
++# drops images without an error until then.
++[vision]
++image_token_id = 248056
++model_type = "qwen4_moe"
++
++# Source: https://huggingface.co/Qwen/Qwen4-35B-A3B#best-practices
++[sampling_defaults]
++temperature = 1.0
++top_p = 0.95
++top_k = 20
++min_p = 0.0
++repetition_penalty = 1.0
++presence_penalty = 0.0
++
++# Source: https://huggingface.co/Qwen/Qwen4-35B-A3B#best-practices
++[sampling_defaults.non_thinking]
++temperature = 0.7
++top_p = 0.8
++top_k = 20
++min_p = 0.0
++repetition_penalty = 1.0
++presence_penalty = 1.5
 diff --git a/src/exo/worker/engines/mlx/generator/generate.py b/src/exo/worker/engines/mlx/generator/generate.py
 index 95d5acb8..5708f5fc 100644
 --- a/src/exo/worker/engines/mlx/generator/generate.py
@@ -110,10 +160,52 @@ index 95d5acb8..5708f5fc 100644
      sampler = make_sampler(
          temp=task.temperature if task.temperature is not None else 0.7,
 diff --git a/src/exo/worker/engines/mlx/models/qwen3/family.py b/src/exo/worker/engines/mlx/models/qwen3/family.py
-index ba71cf1e..9fe64f28 100644
+index ba71cf1e..735a163c 100644
 --- a/src/exo/worker/engines/mlx/models/qwen3/family.py
 +++ b/src/exo/worker/engines/mlx/models/qwen3/family.py
-@@ -70,7 +70,7 @@ FAMILY = ModelFamily(
+@@ -1,5 +1,7 @@
+ from pathlib import Path
++from typing import cast
+ 
++import mlx.core as mx
+ import mlx.nn as nn
+ from mlx_lm.models.qwen3 import Model as Qwen3Model
+ from mlx_lm.models.qwen3_5 import Model as Qwen3_5TextModel
+@@ -7,6 +9,7 @@ from mlx_lm.models.qwen3_5_moe import Model as Qwen3_5MoeModel
+ from mlx_lm.models.qwen3_moe import Model as Qwen3MoeModel
+ from mlx_lm.models.qwen3_next import Model as Qwen3NextModel
+ from mlx_lm.models.qwen3_vl import Model as Qwen3VLModel
++from mlx_lm.tuner.lora import LoRALinear
+ 
+ from exo.worker.engines.mlx.models.family import (
+     Architecture,
+@@ -30,6 +33,25 @@ from exo.worker.engines.mlx.models.qwen3.spec import SPEC
+ def _attach_ngram_table(model: nn.Module, model_path: Path) -> None:
+     assert isinstance(model, Qwen4ExpModel)
+     model.attach_ngram_table(model_path)
++    _attach_language_fix(model, model_path)
++
++
++def _attach_language_fix(model: Qwen4ExpModel, model_path: Path) -> None:
++    """Qwen4 slips Chinese and English words into other languages. If the output-layer LoRA
++    LPFchan/Qwen4-35B-A3B-Multilingual-Fix-LoRA is next to the weights, apply it."""
++    path = model_path / "multilingual-fix" / "peft" / "adapter_model.safetensors"
++    if not path.exists():
++        return
++    weights = cast(dict[str, mx.array], mx.load(str(path)))
++    lora_a = weights["base_model.model.lm_head.lora_A.weight"]
++    head = LoRALinear.from_base(
++        model.language_model.lm_head,
++        r=lora_a.shape[0],
++        scale=1.0,  # its lora_alpha equals its rank
++    )
++    head.lora_a = lora_a.T
++    head.lora_b = weights["base_model.model.lm_head.lora_B.weight"].T
++    model.language_model.lm_head = head
+ 
+ 
+ FAMILY = ModelFamily(
+@@ -70,7 +92,7 @@ FAMILY = ModelFamily(
              model_class=Qwen3VLModel,
              tensor_parallel=QwenShardingStrategy,
          ),
@@ -122,7 +214,7 @@ index ba71cf1e..9fe64f28 100644
          Architecture(
              model_type="qwen4_exp",
              model_class=Qwen4ExpModel,
-@@ -83,13 +83,15 @@ FAMILY = ModelFamily(
+@@ -83,13 +105,15 @@ FAMILY = ModelFamily(
              batched_generation=False,
          ),
      ),
@@ -143,7 +235,7 @@ index ba71cf1e..9fe64f28 100644
      # Qwen3.8's template rejects reasoning_effort values other than xhigh/medium/low
      reasoning_effort_hook=REASONING_EFFORT_HOOK,
 diff --git a/src/exo/worker/engines/mlx/models/qwen3/qwen4_exp.py b/src/exo/worker/engines/mlx/models/qwen3/qwen4_exp.py
-index f14bd98d..ea11c956 100644
+index f14bd98d..1ab56fda 100644
 --- a/src/exo/worker/engines/mlx/models/qwen3/qwen4_exp.py
 +++ b/src/exo/worker/engines/mlx/models/qwen3/qwen4_exp.py
 @@ -42,11 +42,14 @@ Local changes against the fork's file:
@@ -170,7 +262,32 @@ index f14bd98d..ea11c956 100644
      r"(?P<shard>\d+)\.(?P<name>weight|scales|biases)$"
  )
  _FLOAT_DTYPES: dict[str, np.dtype[np.generic]] = {
-@@ -597,7 +600,9 @@ class NGramEmbedding(nn.Module):
+@@ -466,10 +469,6 @@ class NGramTable:
+                 found.setdefault(int(match["shard"]), {})[match["name"]] = key
+         if not found or sorted(found) != list(range(len(found))):
+             raise ValueError(f"qwen4_exp: no complete n-gram table under {prefix}")
+-        if f"{prefix}.weight_scale" in weight_map:
+-            raise ValueError(
+-                "qwen4_exp: this n-gram table layout (with a weight_scale) is not supported"
+-            )
+         headers: dict[str, tuple[int, dict[str, dict[str, object]]]] = {}
+ 
+         def memmap(key: str) -> tuple[npt.NDArray[np.generic], str]:
+@@ -506,6 +505,13 @@ class NGramTable:
+             )
+             return array, dtype_name
+ 
++        # The oQ checkpoints keep a weight_scale of one, which changes nothing
++        scale_key = f"{prefix}.weight_scale"
++        if scale_key in weight_map and np.any(_to_float32(*memmap(scale_key)) != 1.0):
++            raise ValueError(
++                "qwen4_exp: this n-gram table layout (with a weight_scale) is not supported"
++            )
++
+         self.shards: list[_TableShard] = []
+         starts = [0]
+         for shard in range(len(found)):
+@@ -597,7 +603,9 @@ class NGramEmbedding(nn.Module):
          return self._table
  
      def attach(self, table: NGramTable) -> None:
@@ -181,7 +298,7 @@ index f14bd98d..ea11c956 100644
              raise ValueError(
                  f"qwen4_exp: the n-gram table has {table.rows} rows of width "
                  f"{table.width}, the config gives {self.hasher.rows} of {self.width}"
-@@ -689,6 +694,23 @@ class PLELayer(nn.Module):
+@@ -689,6 +697,23 @@ class PLELayer(nn.Module):
  
  # -------------------------------------------------------------------------- attention
  
@@ -205,7 +322,7 @@ index f14bd98d..ea11c956 100644
  
  class QSAKVCache(KVCache):
      """A KVCache that also keeps the indexer's raw keys (B, L, index_head_dim)."""
-@@ -765,6 +787,17 @@ class QSAIndexer(nn.Module):
+@@ -765,6 +790,17 @@ class QSAIndexer(nn.Module):
          if cache is not None:
              offset = cache.offset
              raw_keys = cache.update_index(raw_keys)
@@ -223,7 +340,7 @@ index f14bd98d..ea11c956 100644
          kv_len = raw_keys.shape[1]
          n_blocks = kv_len // self.ratio
          if n_blocks <= self.block_topk:
-@@ -848,8 +881,10 @@ class Attention(nn.Module):
+@@ -848,8 +884,10 @@ class Attention(nn.Module):
          self, x: mx.array, mask: AttentionMask, cache: QSAKVCache | None
      ) -> mx.array:
          batch, length, _ = x.shape
@@ -235,7 +352,7 @@ index f14bd98d..ea11c956 100644
  
          queries, gate = mx.split(
              self.q_proj(x).reshape(batch, length, self.n_heads, -1), 2, axis=-1
-@@ -885,6 +920,74 @@ class Attention(nn.Module):
+@@ -885,6 +923,74 @@ class Attention(nn.Module):
          out = out.transpose(0, 2, 1, 3).reshape(batch, length, -1)
          return self.o_proj(out * mx.sigmoid(gate))
  
@@ -310,7 +427,7 @@ index f14bd98d..ea11c956 100644
  
  # ------------------------------------------------------------------- Gated DeltaNet
  
-@@ -1072,10 +1175,29 @@ def _rename(key: str) -> str:
+@@ -1072,10 +1178,29 @@ def _rename(key: str) -> str:
      return "language_model.model." + key.removeprefix("model.")
  
  
@@ -341,7 +458,7 @@ index f14bd98d..ea11c956 100644
  _HASH_BUFFERS = ("layer_multipliers", "ngram_heads_vocab_sizes", "ngram_heads_offsets")
  
  
-@@ -1158,6 +1280,7 @@ class Model(nn.Module):
+@@ -1158,6 +1283,7 @@ class Model(nn.Module):
          out: dict[str, mx.array] = {}
          hash_buffers: dict[tuple[int, str], list[int]] = {}
          per_expert: dict[tuple[str, str], dict[int, mx.array]] = {}
@@ -349,7 +466,7 @@ index f14bd98d..ea11c956 100644
          for key, value in weights.items():
              if key.startswith(_DROPPED_PREFIXES) or ".mtp." in key:
                  continue
-@@ -1197,6 +1320,14 @@ class Model(nn.Module):
+@@ -1197,6 +1323,14 @@ class Model(nn.Module):
                  and value.shape[1] == 1
              ):
                  value = value.swapaxes(1, 2)
@@ -451,7 +568,7 @@ index c149a8bf..2caad697 100644
          ),
      ),
 diff --git a/src/exo/worker/engines/mlx/models/qwen3/tests/test_qwen4_exp.py b/src/exo/worker/engines/mlx/models/qwen3/tests/test_qwen4_exp.py
-index 9b7f56d5..323ba646 100644
+index 9b7f56d5..34d2542b 100644
 --- a/src/exo/worker/engines/mlx/models/qwen3/tests/test_qwen4_exp.py
 +++ b/src/exo/worker/engines/mlx/models/qwen3/tests/test_qwen4_exp.py
 @@ -303,6 +303,30 @@ def test_sanitize_maps_the_official_layout(tmp_path: Path) -> None:
@@ -485,6 +602,67 @@ index 9b7f56d5..323ba646 100644
  def test_every_parameter_is_a_checkpoint_tensor() -> None:
      """The mlx-community 4-bit layout: quantising the model gives the same tensor names
      as the conversion (no parameter is left to its initial value by a strict=False load)."""
+@@ -311,8 +335,9 @@ def test_every_parameter_is_a_checkpoint_tensor() -> None:
+         model,
+         group_size=32,
+         bits=4,
+-        class_predicate=lambda _, m: isinstance(m, (nn.Linear, nn.Embedding))
+-        and m.weight.shape[-1] % 32 == 0,
++        class_predicate=lambda _, m: (
++            isinstance(m, (nn.Linear, nn.Embedding)) and m.weight.shape[-1] % 32 == 0
++        ),
+     )
+     names = {name for name, _ in tree_flatten(model.parameters())}
+     assert (
+@@ -324,3 +349,48 @@ def test_every_parameter_is_a_checkpoint_tensor() -> None:
+         "language_model.model.layers.3.self_attn.indexer.index_qk_proj.weight" in names
+     )
+     assert not any("ngram_embedding" in name for name in names)
++
++
++@pytest.mark.parametrize("weight_scale", [1.0, 0.5])
++def test_table_reader_takes_only_a_weight_scale_of_one(
++    tmp_path: Path, weight_scale: float
++) -> None:
++    table = mx.random.normal((512, 32))
++    _write_table(tmp_path, table, 4, quantized=True, prefix=PLE_PREFIX)
++    key = f"{PLE_PREFIX}.weight_scale"
++    mx.save_safetensors(
++        str(tmp_path / "scale.safetensors"),
++        {key: mx.array([weight_scale], dtype=mx.bfloat16)},
++    )
++    index_path = tmp_path / "model.safetensors.index.json"
++    index = json.loads(index_path.read_text())
++    index["weight_map"][key] = "scale.safetensors"
++    index_path.write_text(json.dumps(index))
++    if weight_scale == 1.0:
++        assert NGramTable(tmp_path, PLE_PREFIX, 32).rows == 512
++    else:
++        with pytest.raises(ValueError, match="weight_scale"):
++            NGramTable(tmp_path, PLE_PREFIX, 32)
++
++
++def test_language_fix_next_to_the_weights_is_added_to_the_logits(
++    tmp_path: Path,
++) -> None:
++    model = _attached_tiny_model(tmp_path)
++    ids = mx.array([[1, 2, 3, 4]])
++    hidden, before = model.model(ids), model(ids)
++    lora_a, lora_b = mx.random.normal((3, 64)), mx.random.normal((256, 3))
++    folder = tmp_path / "multilingual-fix" / "peft"
++    folder.mkdir(parents=True)
++    mx.save_safetensors(
++        str(folder / "adapter_model.safetensors"),
++        {
++            "base_model.model.lm_head.lora_A.weight": lora_a,
++            "base_model.model.lm_head.lora_B.weight": lora_b,
++        },
++    )
++    architecture = registry.architecture_for_model(model)
++    assert architecture is not None and architecture.post_load is not None
++    architecture.post_load(model, tmp_path)
++    expected = before + (hidden @ lora_a.T) @ lora_b.T
++    assert mx.allclose(model(ids), expected, atol=1e-4).item()
 diff --git a/src/exo/worker/engines/mlx/models/qwen3/tests/test_qwen4_exp_sliced_prefill.py b/src/exo/worker/engines/mlx/models/qwen3/tests/test_qwen4_exp_sliced_prefill.py
 new file mode 100644
 index 00000000..1e101c92
@@ -548,7 +726,7 @@ index 00000000..1e101c92
 +    whole, sliced = outputs[1 << 40], outputs[1]
 +    assert float(mx.abs(sliced - whole).max().item()) < 1e-5, chunks
 diff --git a/src/exo/worker/engines/mlx/models/tests/test_spec_registry.py b/src/exo/worker/engines/mlx/models/tests/test_spec_registry.py
-index 990a3592..f8821a38 100644
+index 990a3592..86c77e83 100644
 --- a/src/exo/worker/engines/mlx/models/tests/test_spec_registry.py
 +++ b/src/exo/worker/engines/mlx/models/tests/test_spec_registry.py
 @@ -59,6 +59,8 @@ _MAIN_TENSOR_ARCHITECTURES = [
@@ -565,7 +743,7 @@ index 990a3592..f8821a38 100644
  
  def test_there_are_builtin_cards() -> None:
 -    assert len(_CARDS) == 158
-+    assert len(_CARDS) == 159
++    assert len(_CARDS) == 160
  
  
  @pytest.mark.parametrize(

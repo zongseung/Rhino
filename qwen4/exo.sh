@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 commit=a60b95698ca81737d367443674dd5563cbc9559b
-model=mlx-community/Qwen4-35B-A3B-4bit
+model=mlx-community/Qwen4-35B-A3B-oQ4e-mtp
 api=http://127.0.0.1:52425
 usage() { echo 'Usage: qwen4/exo.sh setup | fetch | start NAME (same on all three Macs) | load (on A) | stop' >&2; exit 2; }
 # From clean source, so that a changed exo.patch also takes effect.
@@ -31,9 +31,18 @@ case "${1:-}" in
     echo "Ready. Next: qwen4/exo.sh fetch"
     ;;
   fetch)
-    # EXO accepts a complete folder, so the 32 GB can arrive while Cascade still runs.
-    ./venv/bin/hf download "$model" --local-dir "home/models/${model/\//--}"
-    echo "Downloaded. Next: stop Cascade on every Mac, then qwen4/exo.sh start NAME"
+    # EXO accepts a complete folder, so the 35 GB can arrive while another model still runs.
+    dir="home/models/${model/\//--}"
+    ./venv/bin/hf download "$model" --revision b2ba2a33a33b9885ec2795ad418bcf54735499d1 --local-dir "$dir" \
+        --exclude '*.py' --exclude tokenizer_config.json
+    # That repository has only a tokenizer that runs its own Python code. This is the same
+    # vocabulary as plain data.
+    ./venv/bin/hf download mlx-community/Qwen4-35B-A3B-4bit tokenizer.json tokenizer_config.json chat_template.jinja \
+        --revision 8f55c0174eea7d6ee46ccaefdc1b59b219800209 --local-dir "$dir"
+    # Keeps Chinese and stray English words out of Korean answers. exo.patch applies it.
+    ./venv/bin/hf download LPFchan/Qwen4-35B-A3B-Multilingual-Fix-LoRA peft/adapter_model.safetensors \
+        --revision 7aa8b663942e660f6b672b4584799778d4dac50c --local-dir "$dir/multilingual-fix"
+    echo 'The model files are here.'
     ;;
   start)
     [[ ${2:-} =~ ^[A-Za-z0-9-]{6,}$ ]] || { echo 'NAME: at least 6 letters, digits or dashes, the same on all three Macs.' >&2; exit 2; }
